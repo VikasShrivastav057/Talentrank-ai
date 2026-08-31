@@ -1,0 +1,57 @@
+import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+
+export const organizations = sqliteTable('organizations', {
+  id: text('id').primaryKey(), name: text('name').notNull(), createdAt: integer('created_at').notNull(),
+});
+
+export const users = sqliteTable('users', {
+  id: text('id').primaryKey(), organizationId: text('organization_id').notNull(), email: text('email').notNull(), fullName: text('full_name'), role: text('role').notNull().default('recruiter'), createdAt: integer('created_at').notNull(),
+}, (table) => [uniqueIndex('idx_users_org_email').on(table.organizationId, table.email)]);
+
+export const candidates = sqliteTable('candidates', {
+  id: text('id').primaryKey(), organizationId: text('organization_id').notNull(), fullName: text('full_name').notNull(), email: text('email'), phone: text('phone'), location: text('location'), linkedinUrl: text('linkedin_url'), currentTitle: text('current_title'), currentCompany: text('current_company'), totalExperience: real('total_experience'), relevantExperience: real('relevant_experience'), skillsJson: text('skills_json').notNull().default('[]'), toolsJson: text('tools_json').notNull().default('[]'), certificationsJson: text('certifications_json').notNull().default('[]'), domainsJson: text('domains_json').notNull().default('[]'), aiSummary: text('ai_summary'), status: text('status').notNull().default('New'), source: text('source').notNull().default('Manual upload'), createdAt: integer('created_at').notNull(), updatedAt: integer('updated_at').notNull(),
+}, (table) => [index('idx_candidates_org_status').on(table.organizationId, table.status), index('idx_candidates_org_title').on(table.organizationId, table.currentTitle), uniqueIndex('idx_candidates_org_email').on(table.organizationId, table.email)]);
+
+export const candidateResumes = sqliteTable('candidate_resumes', {
+  id: text('id').primaryKey(), candidateId: text('candidate_id').notNull(), originalFilename: text('original_filename').notNull(), storagePath: text('storage_path').notNull(), contentType: text('content_type'), resumeText: text('resume_text'), resumeHash: text('resume_hash').notNull(), uploadedAt: integer('uploaded_at').notNull(), isCurrent: integer('is_current', { mode: 'boolean' }).notNull().default(true),
+}, (table) => [index('idx_resumes_candidate').on(table.candidateId), uniqueIndex('idx_resumes_hash').on(table.resumeHash)]);
+
+export const candidateSkills = sqliteTable('candidate_skills', {
+  id: text('id').primaryKey(), candidateId: text('candidate_id').notNull(), skill: text('skill').notNull(), evidenceLevel: text('evidence_level').notNull(), evidence: text('evidence'),
+}, (table) => [index('idx_candidate_skills_candidate').on(table.candidateId), index('idx_candidate_skills_skill').on(table.skill)]);
+
+export const jobs = sqliteTable('jobs', {
+  id: text('id').primaryKey(), organizationId: text('organization_id').notNull(), title: text('title').notNull(), client: text('client'), location: text('location'), employmentType: text('employment_type'), minimumExperience: real('minimum_experience'), jdText: text('jd_text').notNull(), requiredSkillsJson: text('required_skills_json').notNull().default('[]'), preferredSkillsJson: text('preferred_skills_json').notNull().default('[]'), certificationsJson: text('certifications_json').notNull().default('[]'), domainExperience: text('domain_experience'), notes: text('notes'), structuredJdJson: text('structured_jd_json').notNull().default('{}'), status: text('status').notNull().default('Open'), createdAt: integer('created_at').notNull(), updatedAt: integer('updated_at').notNull(),
+}, (table) => [index('idx_jobs_org_status').on(table.organizationId, table.status)]);
+
+export const jobRequirements = sqliteTable('job_requirements', {
+  id: text('id').primaryKey(), jobId: text('job_id').notNull(), requirement: text('requirement').notNull(), category: text('category').notNull(), weight: real('weight').notNull(),
+}, (table) => [index('idx_job_requirements_job').on(table.jobId)]);
+
+export const applications = sqliteTable('applications', {
+  id: text('id').primaryKey(), candidateId: text('candidate_id').notNull(), jobId: text('job_id').notNull(), resumeId: text('resume_id'), applicationDate: integer('application_date').notNull(), source: text('source').notNull(), status: text('status').notNull().default('New'),
+}, (table) => [index('idx_applications_job').on(table.jobId), index('idx_applications_candidate').on(table.candidateId), uniqueIndex('idx_applications_candidate_job').on(table.candidateId, table.jobId)]);
+
+export const candidateJobScores = sqliteTable('candidate_job_scores', {
+  id: text('id').primaryKey(), candidateId: text('candidate_id').notNull(), jobId: text('job_id').notNull(), overallScore: integer('overall_score').notNull(), mustHaveScore: integer('must_have_score').notNull(), experienceScore: integer('experience_score').notNull(), projectScore: integer('project_score').notNull(), preferredScore: integer('preferred_score').notNull(), evidenceScore: integer('evidence_score').notNull(), matchedSkillsJson: text('matched_skills_json').notNull(), missingSkillsJson: text('missing_skills_json').notNull(), strengthsJson: text('strengths_json').notNull(), gapsJson: text('gaps_json').notNull(), recommendation: text('recommendation').notNull(), resumeEvidenceJson: text('resume_evidence_json').notNull(), modelUsed: text('model_used').notNull(), scoredAt: integer('scored_at').notNull(),
+}, (table) => [uniqueIndex('idx_scores_candidate_job').on(table.candidateId, table.jobId), index('idx_scores_job_score').on(table.jobId, table.overallScore)]);
+
+export const candidateBestFitTitles = sqliteTable('candidate_best_fit_titles', {
+  id: text('id').primaryKey(), candidateId: text('candidate_id').notNull(), jobTitle: text('job_title').notNull(), confidence: real('confidence').notNull(), reason: text('reason').notNull(), createdAt: integer('created_at').notNull(),
+}, (table) => [index('idx_best_fit_candidate').on(table.candidateId), index('idx_best_fit_title').on(table.jobTitle)]);
+
+export const candidateNotes = sqliteTable('candidate_notes', {
+  id: text('id').primaryKey(), candidateId: text('candidate_id').notNull(), authorUserId: text('author_user_id').notNull(), note: text('note').notNull(), createdAt: integer('created_at').notNull(),
+}, (table) => [index('idx_notes_candidate_created').on(table.candidateId, table.createdAt)]);
+
+export const candidateStatusHistory = sqliteTable('candidate_status_history', {
+  id: text('id').primaryKey(), candidateId: text('candidate_id').notNull(), fromStatus: text('from_status'), toStatus: text('to_status').notNull(), changedByUserId: text('changed_by_user_id').notNull(), createdAt: integer('created_at').notNull(),
+}, (table) => [index('idx_status_history_candidate').on(table.candidateId)]);
+
+export const resumeProcessingJobs = sqliteTable('resume_processing_jobs', {
+  id: text('id').primaryKey(), organizationId: text('organization_id').notNull(), jobId: text('job_id'), filename: text('filename').notNull(), status: text('status').notNull(), errorCode: text('error_code'), errorMessage: text('error_message'), candidateId: text('candidate_id'), createdAt: integer('created_at').notNull(), updatedAt: integer('updated_at').notNull(),
+}, (table) => [index('idx_processing_org_status').on(table.organizationId, table.status)]);
+
+export const auditLogs = sqliteTable('audit_logs', {
+  id: text('id').primaryKey(), organizationId: text('organization_id').notNull(), userId: text('user_id').notNull(), action: text('action').notNull(), entityType: text('entity_type').notNull(), entityId: text('entity_id'), metadataJson: text('metadata_json').notNull().default('{}'), createdAt: integer('created_at').notNull(),
+}, (table) => [index('idx_audit_org_created').on(table.organizationId, table.createdAt)]);
