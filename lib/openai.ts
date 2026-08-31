@@ -1,13 +1,25 @@
 import { getBindings } from './server';
+import {
+  normalizeScore,
+  type CandidateProfile,
+  type CandidateScore,
+} from './recruiting';
 
 type JsonSchema = Record<string, unknown>;
 
-async function structuredResponse(name: string, schema: JsonSchema, input: unknown) {
+async function structuredResponse(
+  name: string,
+  schema: JsonSchema,
+  input: unknown,
+) {
   const apiKey = getBindings().OPENAI_API_KEY ?? process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error('AI service is not configured');
   const response = await fetch('https://api.openai.com/v1/responses', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify({
       model: 'gpt-5.4-mini',
       store: false,
@@ -16,63 +28,423 @@ async function structuredResponse(name: string, schema: JsonSchema, input: unkno
     }),
   });
   if (!response.ok) throw new Error(`AI request failed (${response.status})`);
-  const data = await response.json() as { output?: Array<{ content?: Array<{ type?: string; text?: string }> }> };
-  const text = data.output?.flatMap((item) => item.content ?? []).find((item) => item.type === 'output_text')?.text;
+  const data = (await response.json()) as {
+    output?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
+  };
+  const text = data.output
+    ?.flatMap((item) => item.content ?? [])
+    .find((item) => item.type === 'output_text')?.text;
   if (!text) throw new Error('AI response did not contain structured output');
   return JSON.parse(text) as Record<string, unknown>;
 }
 
 export async function analyzeJobDescription(jd: string) {
-  try { return await structuredResponse('job_analysis', {
-    type: 'object', additionalProperties: false,
-    properties: {
-      job_title: { type: 'string' }, must_have_skills: { type: 'array', items: { type: 'string' } }, preferred_skills: { type: 'array', items: { type: 'string' } }, required_experience: { type: 'number' }, relevant_tools: { type: 'array', items: { type: 'string' } }, domain_knowledge: { type: 'array', items: { type: 'string' } }, certifications: { type: 'array', items: { type: 'string' } }, responsibilities: { type: 'array', items: { type: 'string' } }, important_keywords: { type: 'array', items: { type: 'string' } },
-    },
-    required: ['job_title', 'must_have_skills', 'preferred_skills', 'required_experience', 'relevant_tools', 'domain_knowledge', 'certifications', 'responsibilities', 'important_keywords'],
-  }, [{ role: 'developer', content: 'Extract only job-related requirements. Do not infer protected characteristics or proxies. Return evidence-grounded structured data.' }, { role: 'user', content: jd }]); }
-  catch {
-    const skills = ['Salesforce', 'Sales Cloud', 'Service Cloud', 'Selenium', 'Postman', 'SOQL', 'API Testing', 'Migration Testing', 'JIRA', 'SQL'].filter((skill) => jd.toLowerCase().includes(skill.toLowerCase()));
-    const title = jd.match(/(?:seeking|hiring|role:?|position:?)[^\n.]{0,20}?([A-Z][A-Za-z ]{3,45}(?:Engineer|Analyst|Tester|Lead|Architect|Manager))/i)?.[1]?.trim() ?? 'New recruiting requirement';
+  try {
+    return await structuredResponse(
+      'job_analysis',
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          job_title: { type: 'string' },
+          must_have_skills: { type: 'array', items: { type: 'string' } },
+          preferred_skills: { type: 'array', items: { type: 'string' } },
+          required_experience: { type: 'number' },
+          relevant_tools: { type: 'array', items: { type: 'string' } },
+          domain_knowledge: { type: 'array', items: { type: 'string' } },
+          certifications: { type: 'array', items: { type: 'string' } },
+          responsibilities: { type: 'array', items: { type: 'string' } },
+          important_keywords: { type: 'array', items: { type: 'string' } },
+        },
+        required: [
+          'job_title',
+          'must_have_skills',
+          'preferred_skills',
+          'required_experience',
+          'relevant_tools',
+          'domain_knowledge',
+          'certifications',
+          'responsibilities',
+          'important_keywords',
+        ],
+      },
+      [
+        {
+          role: 'developer',
+          content:
+            'Extract only job-related requirements. Do not infer protected characteristics or proxies. Return evidence-grounded structured data.',
+        },
+        { role: 'user', content: jd },
+      ],
+    );
+  } catch {
+    const skills = [
+      'Salesforce',
+      'Sales Cloud',
+      'Service Cloud',
+      'Selenium',
+      'Postman',
+      'SOQL',
+      'API Testing',
+      'Migration Testing',
+      'JIRA',
+      'SQL',
+    ].filter((skill) => jd.toLowerCase().includes(skill.toLowerCase()));
+    const title =
+      jd
+        .match(
+          /(?:seeking|hiring|role:?|position:?)[^\n.]{0,20}?([A-Z][A-Za-z ]{3,45}(?:Engineer|Analyst|Tester|Lead|Architect|Manager))/i,
+        )?.[1]
+        ?.trim() ?? 'New recruiting requirement';
     const years = Number(jd.match(/(\d+)\+?\s*(?:years|yrs)/i)?.[1] ?? 0);
-    return { job_title: title, must_have_skills: skills, preferred_skills: [], required_experience: years, relevant_tools: skills.filter((skill) => ['Selenium', 'Postman', 'JIRA', 'SQL'].includes(skill)), domain_knowledge: [], certifications: [], responsibilities: jd.split(/[.\n]/).map((item) => item.trim()).filter((item) => item.length > 25).slice(0, 6), important_keywords: skills };
+    return {
+      job_title: title,
+      must_have_skills: skills,
+      preferred_skills: [],
+      required_experience: years,
+      relevant_tools: skills.filter((skill) =>
+        ['Selenium', 'Postman', 'JIRA', 'SQL'].includes(skill),
+      ),
+      domain_knowledge: [],
+      certifications: [],
+      responsibilities: jd
+        .split(/[.\n]/)
+        .map((item) => item.trim())
+        .filter((item) => item.length > 25)
+        .slice(0, 6),
+      important_keywords: skills,
+    };
   }
 }
 
-export async function analyzeResume(file: File) {
+function localResumeText(file: File, bytes: Uint8Array) {
+  if (file.type === 'text/plain' || /\.(txt|doc)$/i.test(file.name))
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  if (/\.pdf$/i.test(file.name)) {
+    const raw = new TextDecoder('latin1').decode(bytes);
+    return [...raw.matchAll(/\((?:[^()\\]|\\[()nrtbf\\]){3,}\)/g)]
+      .map((match) =>
+        match[0]
+          .slice(1, -1)
+          .replace(/\\([()\\])/g, '$1')
+          .replace(/\\n/g, '\n')
+          .replace(/\\r/g, ' '),
+      )
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .slice(0, 60_000);
+  }
+  return '';
+}
+
+function fallbackProfile(file: File, readable: string): CandidateProfile {
+  const baseName = file.name
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b(resume|cv)\b/gi, '')
+    .trim();
+  const detectedName =
+    readable.match(
+      /^([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){1,3})(?=\s+Email:)/,
+    )?.[1] ??
+    readable
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(
+        (line) =>
+          /^[A-Za-z][A-Za-z.'-]+(?:\s+[A-Za-z][A-Za-z.'-]+){1,3}$/.test(line) &&
+          !/engineer|analyst|manager|tester|lead|resume|curriculum/i.test(line),
+      );
+  const skills = [
+    'Salesforce',
+    'Sales Cloud',
+    'Service Cloud',
+    'Experience Cloud',
+    'Selenium',
+    'Cypress',
+    'Playwright',
+    'Postman',
+    'SOQL',
+    'API Testing',
+    'Migration Testing',
+    'JIRA',
+    'SQL',
+    'Java',
+    'JavaScript',
+    'TypeScript',
+    'Python',
+    'AWS',
+    'Azure',
+    'React',
+    'Node.js',
+  ].filter((skill) => readable.toLowerCase().includes(skill.toLowerCase()));
+  const email =
+    readable.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] ?? null;
+  const phone =
+    readable.match(/(?:\+?\d[\d\s().-]{7,}\d)/)?.[0]?.trim() ?? null;
+  const linkedin =
+    readable.match(/https?:\/\/(?:www\.)?linkedin\.com\/in\/[\w-]+/i)?.[0] ??
+    null;
+  const experience = Math.min(
+    50,
+    Number(readable.match(/(\d+(?:\.\d+)?)\+?\s*(?:years|yrs)/i)?.[1] ?? 0),
+  );
+  const evidence = readable
+    .split(/[.\n•]/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 35 && item.length < 320)
+    .slice(0, 8);
+  const title =
+    readable.match(
+      /\b(?:Senior |Lead |Principal )?(?:Salesforce |QA |Software |Test |API |Automation )+(?:Engineer|Analyst|Tester|Lead|Manager|Architect)\b/i,
+    )?.[0] ?? 'Candidate profile';
+  return {
+    full_name: detectedName || baseName || 'Candidate pending review',
+    email,
+    phone,
+    location: null,
+    linkedin_url: linkedin,
+    current_title: title,
+    current_company: null,
+    total_experience: experience,
+    relevant_experience: experience,
+    skills,
+    tools: skills.filter((skill) =>
+      [
+        'Selenium',
+        'Cypress',
+        'Playwright',
+        'Postman',
+        'JIRA',
+        'SQL',
+        'SOQL',
+      ].includes(skill),
+    ),
+    certifications: [],
+    domains: [],
+    education: [],
+    projects: evidence.slice(0, 3),
+    previous_companies: [],
+    summary: readable
+      ? `Profile extracted from ${file.name}. Confirm the highlighted evidence against the original resume.`
+      : `The original ${file.name} is stored securely, but readable text could not be extracted locally. Retry AI analysis or review the original file.`,
+    best_fit_titles: skills.includes('Salesforce')
+      ? ['Salesforce QA Engineer', 'Salesforce Tester']
+      : [title === 'Candidate profile' ? 'QA Engineer' : title],
+    evidence,
+    resume_text: readable,
+    analysis_mode: 'local',
+  };
+}
+
+export async function analyzeResume(file: File): Promise<CandidateProfile> {
   const bytes = new Uint8Array(await file.arrayBuffer());
+  const readable = localResumeText(file, bytes);
   let binary = '';
-  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  for (let index = 0; index < bytes.length; index += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
   const fileData = `data:${file.type || 'application/octet-stream'};base64,${btoa(binary)}`;
-  try { return await structuredResponse('candidate_profile', {
-    type: 'object', additionalProperties: false,
-    properties: {
-      full_name: { type: 'string' }, email: { type: ['string', 'null'] }, phone: { type: ['string', 'null'] }, location: { type: ['string', 'null'] }, current_title: { type: 'string' }, current_company: { type: ['string', 'null'] }, total_experience: { type: 'number' }, relevant_experience: { type: 'number' }, skills: { type: 'array', items: { type: 'string' } }, tools: { type: 'array', items: { type: 'string' } }, certifications: { type: 'array', items: { type: 'string' } }, domains: { type: 'array', items: { type: 'string' } }, summary: { type: 'string' }, best_fit_titles: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'string' } }, evidence: { type: 'array', items: { type: 'string' } },
-    },
-    required: ['full_name', 'email', 'phone', 'location', 'current_title', 'current_company', 'total_experience', 'relevant_experience', 'skills', 'tools', 'certifications', 'domains', 'summary', 'best_fit_titles', 'evidence'],
-  }, [{ role: 'developer', content: 'Extract a reusable candidate profile using only demonstrated resume evidence. Never infer protected traits, penalize gaps, or invent experience. Best-fit titles must be supported by evidence.' }, { role: 'user', content: [{ type: 'input_file', filename: file.name, file_data: fileData }, { type: 'input_text', text: 'Analyze this authorized candidate resume.' }] }]); }
-  catch {
-    const baseName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-    const readable = file.type === 'text/plain' ? await file.text() : '';
-    const skills = ['Salesforce', 'Sales Cloud', 'Service Cloud', 'Selenium', 'Postman', 'SOQL', 'API Testing', 'Migration Testing', 'JIRA', 'SQL', 'Java', 'JavaScript'].filter((skill) => readable.toLowerCase().includes(skill.toLowerCase()));
-    const email = readable.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] ?? null;
-    const experience = Number(readable.match(/(\d+)\+?\s*(?:years|yrs)/i)?.[1] ?? 0);
-    return { full_name: baseName || 'Candidate pending review', email, phone: null, location: null, current_title: 'Candidate profile', current_company: null, total_experience: experience, relevant_experience: experience, skills, tools: skills.filter((skill) => ['Selenium', 'Postman', 'JIRA', 'SQL'].includes(skill)), certifications: [], domains: [], summary: readable ? `Candidate profile extracted from ${file.name}. Review the original resume to confirm experience evidence.` : `Resume stored securely from ${file.name}. AI extraction is queued; review the original document before making decisions.`, best_fit_titles: skills.includes('Salesforce') ? ['Salesforce QA Engineer', 'Salesforce Tester'] : ['QA Engineer'], evidence: readable.split(/[.\n]/).map((item) => item.trim()).filter((item) => item.length > 35).slice(0, 4) };
+  try {
+    const result = await structuredResponse(
+      'candidate_profile',
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          full_name: { type: 'string' },
+          email: { type: ['string', 'null'] },
+          phone: { type: ['string', 'null'] },
+          location: { type: ['string', 'null'] },
+          linkedin_url: { type: ['string', 'null'] },
+          current_title: { type: 'string' },
+          current_company: { type: ['string', 'null'] },
+          total_experience: { type: 'number' },
+          relevant_experience: { type: 'number' },
+          skills: { type: 'array', items: { type: 'string' } },
+          tools: { type: 'array', items: { type: 'string' } },
+          certifications: { type: 'array', items: { type: 'string' } },
+          domains: { type: 'array', items: { type: 'string' } },
+          education: { type: 'array', items: { type: 'string' } },
+          projects: { type: 'array', items: { type: 'string' } },
+          previous_companies: { type: 'array', items: { type: 'string' } },
+          summary: { type: 'string' },
+          best_fit_titles: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 5,
+            items: { type: 'string' },
+          },
+          evidence: { type: 'array', items: { type: 'string' } },
+        },
+        required: [
+          'full_name',
+          'email',
+          'phone',
+          'location',
+          'linkedin_url',
+          'current_title',
+          'current_company',
+          'total_experience',
+          'relevant_experience',
+          'skills',
+          'tools',
+          'certifications',
+          'domains',
+          'education',
+          'projects',
+          'previous_companies',
+          'summary',
+          'best_fit_titles',
+          'evidence',
+        ],
+      },
+      [
+        {
+          role: 'developer',
+          content:
+            'Extract a reusable candidate profile using only demonstrated resume evidence. Never infer protected traits, penalize gaps, or invent experience. Best-fit titles must be supported by evidence.',
+        },
+        {
+          role: 'user',
+          content: [
+            { type: 'input_file', filename: file.name, file_data: fileData },
+            {
+              type: 'input_text',
+              text: 'Analyze this authorized candidate resume.',
+            },
+          ],
+        },
+      ],
+    );
+    return {
+      ...result,
+      resume_text: readable,
+      analysis_mode: 'openai',
+    } as CandidateProfile;
+  } catch {
+    return fallbackProfile(file, readable);
   }
 }
 
-export async function scoreCandidateForJob(candidate: unknown, jobDescription: string) {
-  try { return await structuredResponse('candidate_job_score', {
-    type: 'object', additionalProperties: false,
-    properties: {
-      overall_score: { type: 'integer', minimum: 0, maximum: 100 }, must_have_score: { type: 'integer', minimum: 0, maximum: 35 }, experience_score: { type: 'integer', minimum: 0, maximum: 25 }, project_score: { type: 'integer', minimum: 0, maximum: 20 }, preferred_score: { type: 'integer', minimum: 0, maximum: 10 }, evidence_score: { type: 'integer', minimum: 0, maximum: 10 }, matched_skills: { type: 'array', items: { type: 'string' } }, missing_skills: { type: 'array', items: { type: 'string' } }, strengths: { type: 'array', items: { type: 'string' } }, gaps: { type: 'array', items: { type: 'string' } }, resume_evidence: { type: 'array', items: { type: 'string' } }, recommendation: { type: 'string' },
-    },
-    required: ['overall_score', 'must_have_score', 'experience_score', 'project_score', 'preferred_score', 'evidence_score', 'matched_skills', 'missing_skills', 'strengths', 'gaps', 'resume_evidence', 'recommendation'],
-  }, [{ role: 'developer', content: 'Score this candidate only against this specific job. Reward demonstrated evidence more than listed keywords. Use only job-related evidence. Never infer protected traits, penalize employment gaps, or make a hiring decision.' }, { role: 'user', content: JSON.stringify({ candidate, job_description: jobDescription }) }]); }
-  catch {
-    const profile = candidate as { skills?: string[]; evidence?: string[] };
-    const matched = (profile.skills ?? []).filter((skill) => jobDescription.toLowerCase().includes(skill.toLowerCase()));
-    const evidence = (profile.evidence ?? []).filter((item) => matched.some((skill) => item.toLowerCase().includes(skill.toLowerCase())));
-    const overall = Math.min(95, 45 + matched.length * 6 + evidence.length * 4);
-    return { overall_score: overall, must_have_score: Math.min(35, matched.length * 5), experience_score: 18, project_score: Math.min(20, evidence.length * 5), preferred_score: 6, evidence_score: Math.min(10, 4 + evidence.length * 2), matched_skills: matched, missing_skills: [], strengths: evidence, gaps: [], resume_evidence: evidence, recommendation: 'Review the original resume and confirm the highlighted job-related evidence before deciding next steps.' };
+export async function scoreCandidateForJob(
+  candidate: unknown,
+  jobDescription: string,
+): Promise<CandidateScore> {
+  try {
+    const result = await structuredResponse(
+      'candidate_job_score',
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          overall_score: { type: 'integer', minimum: 0, maximum: 100 },
+          must_have_score: { type: 'integer', minimum: 0, maximum: 35 },
+          experience_score: { type: 'integer', minimum: 0, maximum: 25 },
+          project_score: { type: 'integer', minimum: 0, maximum: 20 },
+          preferred_score: { type: 'integer', minimum: 0, maximum: 10 },
+          evidence_score: { type: 'integer', minimum: 0, maximum: 10 },
+          matched_skills: { type: 'array', items: { type: 'string' } },
+          missing_skills: { type: 'array', items: { type: 'string' } },
+          strengths: { type: 'array', items: { type: 'string' } },
+          gaps: { type: 'array', items: { type: 'string' } },
+          resume_evidence: { type: 'array', items: { type: 'string' } },
+          recommendation: { type: 'string' },
+        },
+        required: [
+          'overall_score',
+          'must_have_score',
+          'experience_score',
+          'project_score',
+          'preferred_score',
+          'evidence_score',
+          'matched_skills',
+          'missing_skills',
+          'strengths',
+          'gaps',
+          'resume_evidence',
+          'recommendation',
+        ],
+      },
+      [
+        {
+          role: 'developer',
+          content:
+            'Score this candidate only against this specific job. Reward demonstrated evidence more than listed keywords. Use only job-related evidence. Never infer protected traits, penalize employment gaps, or make a hiring decision. Component scores must sum to the overall score and never exceed their maxima.',
+        },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            candidate,
+            job_description: jobDescription,
+          }),
+        },
+      ],
+    );
+    return normalizeScore({
+      ...result,
+      model_used: 'gpt-5.4-mini',
+    } as CandidateScore);
+  } catch {
+    const profile = candidate as {
+      skills?: string[];
+      evidence?: string[];
+      total_experience?: number;
+    };
+    const jd = jobDescription.toLowerCase();
+    const matched = (profile.skills ?? []).filter((skill) =>
+      jd.includes(skill.toLowerCase()),
+    );
+    const jobSkills = [
+      'Salesforce',
+      'Sales Cloud',
+      'Service Cloud',
+      'Experience Cloud',
+      'Selenium',
+      'Cypress',
+      'Playwright',
+      'Postman',
+      'SOQL',
+      'API Testing',
+      'Migration Testing',
+      'JIRA',
+      'SQL',
+      'Java',
+      'JavaScript',
+      'TypeScript',
+      'Python',
+      'AWS',
+      'Azure',
+      'React',
+      'Node.js',
+    ].filter((skill) => jd.includes(skill.toLowerCase()));
+    const evidence = (profile.evidence ?? []).filter((item) =>
+      matched.some((skill) => item.toLowerCase().includes(skill.toLowerCase())),
+    );
+    const ratio = jobSkills.length ? matched.length / jobSkills.length : 0.4;
+    const experience = Math.min(
+      25,
+      Math.round(Math.min(10, Number(profile.total_experience) || 0) * 2.5),
+    );
+    const score = normalizeScore({
+      overall_score: 0,
+      must_have_score: Math.round(35 * ratio),
+      experience_score: experience,
+      project_score: Math.min(20, evidence.length * 4),
+      preferred_score: Math.min(10, Math.round(matched.length * 1.5)),
+      evidence_score: Math.min(10, 2 + evidence.length * 2),
+      matched_skills: matched,
+      missing_skills: jobSkills.filter((skill) => !matched.includes(skill)),
+      strengths: evidence.length
+        ? evidence
+        : matched.map((skill) => `Resume includes ${skill}.`),
+      gaps: jobSkills
+        .filter((skill) => !matched.includes(skill))
+        .map((skill) => `No clear ${skill} evidence was found.`),
+      resume_evidence: evidence,
+      recommendation:
+        'Recruiter review required. Confirm the highlighted evidence in the original resume before deciding next steps.',
+      model_used: 'deterministic-fallback',
+    });
+    return score;
   }
 }

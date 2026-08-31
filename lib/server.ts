@@ -9,7 +9,9 @@ export function getBindings() {
 export function getRequestUser(request: Request) {
   return {
     id: request.headers.get('oai-authenticated-user-id') ?? 'local-recruiter',
-    email: request.headers.get('oai-authenticated-user-email') ?? 'recruiter@talentrank.local',
+    email:
+      request.headers.get('oai-authenticated-user-email') ??
+      'recruiter@talentrank.local',
   };
 }
 
@@ -21,10 +23,92 @@ export async function ensureCoreTables() {
   const { DB } = getBindings();
   if (!DB) throw new Error('Database unavailable');
   await DB.batch([
-    DB.prepare('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, title TEXT NOT NULL, client TEXT, location TEXT, employment_type TEXT, minimum_experience REAL, jd_text TEXT NOT NULL, required_skills_json TEXT NOT NULL DEFAULT \'[]\', preferred_skills_json TEXT NOT NULL DEFAULT \'[]\', certifications_json TEXT NOT NULL DEFAULT \'[]\', domain_experience TEXT, notes TEXT, structured_jd_json TEXT NOT NULL DEFAULT \'{}\', status TEXT NOT NULL DEFAULT \'Open\', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)'),
-    DB.prepare('CREATE TABLE IF NOT EXISTS candidates (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, full_name TEXT NOT NULL, email TEXT, phone TEXT, location TEXT, current_title TEXT, current_company TEXT, total_experience REAL, relevant_experience REAL, skills_json TEXT NOT NULL DEFAULT \'[]\', tools_json TEXT NOT NULL DEFAULT \'[]\', certifications_json TEXT NOT NULL DEFAULT \'[]\', domains_json TEXT NOT NULL DEFAULT \'[]\', ai_summary TEXT, status TEXT NOT NULL DEFAULT \'New\', source TEXT NOT NULL DEFAULT \'Manual upload\', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)'),
-    DB.prepare('CREATE TABLE IF NOT EXISTS candidate_notes (id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL, author_user_id TEXT NOT NULL, note TEXT NOT NULL, created_at INTEGER NOT NULL)'),
-    DB.prepare('CREATE TABLE IF NOT EXISTS candidate_resumes (id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL, original_filename TEXT NOT NULL, storage_path TEXT NOT NULL, content_type TEXT, resume_text TEXT, resume_hash TEXT NOT NULL UNIQUE, uploaded_at INTEGER NOT NULL, is_current INTEGER NOT NULL DEFAULT 1)'),
-    DB.prepare('CREATE TABLE IF NOT EXISTS resume_processing_jobs (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, job_id TEXT, filename TEXT NOT NULL, status TEXT NOT NULL, error_code TEXT, error_message TEXT, candidate_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)'),
+    DB.prepare(
+      "CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, title TEXT NOT NULL, client TEXT, location TEXT, employment_type TEXT, minimum_experience REAL, jd_text TEXT NOT NULL, required_skills_json TEXT NOT NULL DEFAULT '[]', preferred_skills_json TEXT NOT NULL DEFAULT '[]', certifications_json TEXT NOT NULL DEFAULT '[]', domain_experience TEXT, notes TEXT, structured_jd_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'Open', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
+    ),
+    DB.prepare(
+      "CREATE TABLE IF NOT EXISTS candidates (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, full_name TEXT NOT NULL, email TEXT, phone TEXT, location TEXT, current_title TEXT, current_company TEXT, total_experience REAL, relevant_experience REAL, skills_json TEXT NOT NULL DEFAULT '[]', tools_json TEXT NOT NULL DEFAULT '[]', certifications_json TEXT NOT NULL DEFAULT '[]', domains_json TEXT NOT NULL DEFAULT '[]', ai_summary TEXT, status TEXT NOT NULL DEFAULT 'New', source TEXT NOT NULL DEFAULT 'Manual upload', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
+    ),
+    DB.prepare(
+      'CREATE TABLE IF NOT EXISTS candidate_notes (id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL, author_user_id TEXT NOT NULL, note TEXT NOT NULL, created_at INTEGER NOT NULL)',
+    ),
+    DB.prepare(
+      'CREATE TABLE IF NOT EXISTS candidate_resumes (id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL, original_filename TEXT NOT NULL, storage_path TEXT NOT NULL, content_type TEXT, resume_text TEXT, resume_hash TEXT NOT NULL UNIQUE, uploaded_at INTEGER NOT NULL, is_current INTEGER NOT NULL DEFAULT 1)',
+    ),
+    DB.prepare(
+      'CREATE TABLE IF NOT EXISTS resume_processing_jobs (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, job_id TEXT, filename TEXT NOT NULL, status TEXT NOT NULL, error_code TEXT, error_message TEXT, candidate_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)',
+    ),
+    DB.prepare(
+      "CREATE TABLE IF NOT EXISTS applications (id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL, job_id TEXT NOT NULL, resume_id TEXT, application_date INTEGER NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'New', UNIQUE(candidate_id, job_id))",
+    ),
+    DB.prepare(
+      'CREATE TABLE IF NOT EXISTS candidate_job_scores (id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL, job_id TEXT NOT NULL, overall_score INTEGER NOT NULL, must_have_score INTEGER NOT NULL, experience_score INTEGER NOT NULL, project_score INTEGER NOT NULL, preferred_score INTEGER NOT NULL, evidence_score INTEGER NOT NULL, matched_skills_json TEXT NOT NULL, missing_skills_json TEXT NOT NULL, strengths_json TEXT NOT NULL, gaps_json TEXT NOT NULL, recommendation TEXT NOT NULL, resume_evidence_json TEXT NOT NULL, model_used TEXT NOT NULL, scored_at INTEGER NOT NULL, UNIQUE(candidate_id, job_id))',
+    ),
+    DB.prepare(
+      'CREATE TABLE IF NOT EXISTS candidate_best_fit_titles (id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL, job_title TEXT NOT NULL, confidence REAL NOT NULL, reason TEXT NOT NULL, created_at INTEGER NOT NULL)',
+    ),
+    DB.prepare(
+      "CREATE TABLE IF NOT EXISTS audit_logs (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, user_id TEXT NOT NULL, action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT, metadata_json TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL)",
+    ),
+    DB.prepare(
+      "CREATE TABLE IF NOT EXISTS organization_settings (organization_id TEXT PRIMARY KEY, organization_name TEXT NOT NULL, scoring_weights_json TEXT NOT NULL, intake_settings_json TEXT NOT NULL DEFAULT '{}', updated_at INTEGER NOT NULL)",
+    ),
   ]);
+
+  const candidateColumns = new Set(
+    (
+      await DB.prepare('PRAGMA table_info(candidates)').all<{ name: string }>()
+    ).results.map((column) => column.name),
+  );
+  const processingColumns = new Set(
+    (
+      await DB.prepare('PRAGMA table_info(resume_processing_jobs)').all<{
+        name: string;
+      }>()
+    ).results.map((column) => column.name),
+  );
+  const settingsColumns = new Set(
+    (
+      await DB.prepare('PRAGMA table_info(organization_settings)').all<{
+        name: string;
+      }>()
+    ).results.map((column) => column.name),
+  );
+  const candidateDefinitions = [
+    ['linkedin_url', 'TEXT'],
+    ['education_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['projects_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['previous_companies_json', "TEXT NOT NULL DEFAULT '[]'"],
+  ];
+  const processingDefinitions = [
+    ['stage', "TEXT NOT NULL DEFAULT 'queued'"],
+    ['progress', 'INTEGER NOT NULL DEFAULT 0'],
+    ['file_size', 'INTEGER NOT NULL DEFAULT 0'],
+    ['resume_hash', 'TEXT'],
+    ['storage_path', 'TEXT'],
+    ['attempt_count', 'INTEGER NOT NULL DEFAULT 1'],
+    ['completed_at', 'INTEGER'],
+  ];
+  const additions = [
+    ...candidateDefinitions
+      .filter(([name]) => !candidateColumns.has(name))
+      .map(([name, definition]) =>
+        DB.prepare(`ALTER TABLE candidates ADD COLUMN ${name} ${definition}`),
+      ),
+    ...processingDefinitions
+      .filter(([name]) => !processingColumns.has(name))
+      .map(([name, definition]) =>
+        DB.prepare(
+          `ALTER TABLE resume_processing_jobs ADD COLUMN ${name} ${definition}`,
+        ),
+      ),
+    ...(!settingsColumns.has('intake_settings_json')
+      ? [
+          DB.prepare(
+            "ALTER TABLE organization_settings ADD COLUMN intake_settings_json TEXT NOT NULL DEFAULT '{}'",
+          ),
+        ]
+      : []),
+  ];
+  if (additions.length) await DB.batch(additions);
 }

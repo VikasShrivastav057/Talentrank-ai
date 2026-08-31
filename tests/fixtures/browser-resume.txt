@@ -1,0 +1,5 @@
+Kavya Shah
+Email: kavya.browser.qa@example.com
+Phone: +1 646 555 0148
+
+Senior Salesforce QA Engineer with 8 years of experience delivering Sales Cloud and Service Cloud releases. Built Selenium automation, Postman API testing collections, SOQL data reconciliation, JIRA defect workflows, regression suites, and migration validation. Led release testing for a multi-cloud implementation and reduced regression time by 35 percent.
