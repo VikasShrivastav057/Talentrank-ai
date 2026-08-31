@@ -55,3 +55,15 @@ export const resumeProcessingJobs = sqliteTable('resume_processing_jobs', {
 export const auditLogs = sqliteTable('audit_logs', {
   id: text('id').primaryKey(), organizationId: text('organization_id').notNull(), userId: text('user_id').notNull(), action: text('action').notNull(), entityType: text('entity_type').notNull(), entityId: text('entity_id'), metadataJson: text('metadata_json').notNull().default('{}'), createdAt: integer('created_at').notNull(),
 }, (table) => [index('idx_audit_org_created').on(table.organizationId, table.createdAt)]);
+
+export const appUsers = sqliteTable('app_users', {
+  id: text('id').primaryKey(), organizationId: text('organization_id').notNull(), email: text('email').notNull().unique(), fullName: text('full_name').notNull(), passwordHash: text('password_hash').notNull(), passwordSalt: text('password_salt').notNull(), role: text('role').notNull().default('recruiter'), createdAt: integer('created_at').notNull(), updatedAt: integer('updated_at').notNull(),
+});
+
+export const appSessions = sqliteTable('app_sessions', {
+  id: text('id').primaryKey(), userId: text('user_id').notNull(), tokenHash: text('token_hash').notNull().unique(), expiresAt: integer('expires_at').notNull(), createdAt: integer('created_at').notNull(),
+}, (table) => [index('idx_app_sessions_token').on(table.tokenHash)]);
+
+export const organizationSettings = sqliteTable('organization_settings', {
+  organizationId: text('organization_id').primaryKey(), organizationName: text('organization_name').notNull(), scoringWeightsJson: text('scoring_weights_json').notNull(), updatedAt: integer('updated_at').notNull(),
+});

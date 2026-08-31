@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { analyzeJobDescription } from '@/lib/openai';
 import { createId, DEFAULT_ORG_ID, ensureCoreTables, getBindings } from '@/lib/server';
+import { getSessionUser } from '@/lib/auth';
 
 const jobInput = z.object({
   title: z.string().min(2), client: z.string().optional().default(''), location: z.string().optional().default(''), employmentType: z.string().optional().default('Full-time'), minimumExperience: z.coerce.number().min(0).optional().default(0), jdText: z.string().min(40), notes: z.string().optional().default(''),
@@ -9,6 +10,7 @@ const jobInput = z.object({
 
 export async function POST(request: Request) {
   try {
+    if (!await getSessionUser(request)) return NextResponse.json({ ok: false, error: 'Sign in required.' }, { status: 401 });
     const input = jobInput.parse(await request.json());
     const analysis = await analyzeJobDescription(input.jdText);
     await ensureCoreTables();

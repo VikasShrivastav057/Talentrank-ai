@@ -2,6 +2,8 @@
 
 TalentRank AI is an evidence-led recruiting workspace for bulk resume intake, reusable candidate profiles, job-specific scoring, ranked candidate review, recruiter notes, and future-job talent-pool search.
 
+Recruiters create their own account from `/login`; there are no hardcoded names or shared demo passwords. Passwords use salted PBKDF2 hashes, sessions use hashed random tokens in HTTP-only cookies, and write APIs require a valid session.
+
 ## Local development
 
 1. Install Node.js 22.13 or later and run `npm install`.
@@ -17,6 +19,7 @@ The Sites development runtime provides local D1 database and R2 object-storage b
 - Private file binding: `FILES`
 - Relational database binding: `DB`
 - AI credentials are server-side only.
+- When the OpenAI project is temporarily unavailable, uploads and job creation still complete with conservative extraction so recruiters never lose a batch. AI analysis resumes automatically when API capacity is available.
 - Recruiter notes are stored separately from AI analysis.
 - Match scores support review and never trigger automatic rejection.
 - Protected or non-job-related characteristics must never be inferred or used.

@@ -1,17 +1,18 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   AlertTriangle, Bell, BriefcaseBusiness, Check, ChevronDown, Circle, Clock3,
-  FileText, FileUp, Filter, LayoutDashboard, Mail, MapPin, MessageSquare,
-  MoreHorizontal, Phone, Plus, Search, Settings, ShieldCheck, Sparkles,
+  BarChart3, FileText, FileUp, Filter, LayoutDashboard, LogOut, Mail, MapPin, MessageSquare,
+  MoreHorizontal, Phone, Plus, Save, Search, Settings, ShieldCheck, Sparkles,
   UploadCloud, UserRoundSearch, Users, X,
 } from 'lucide-react';
 import { candidates, jobs as seedJobs, type Candidate } from '@/lib/demo-data';
 
-type View = 'dashboard' | 'jobs' | 'upload' | 'talent' | 'candidates';
+type View = 'dashboard' | 'jobs' | 'upload' | 'talent' | 'candidates' | 'reports' | 'settings';
 type Job = (typeof seedJobs)[number];
+type User = { id: string; email: string; fullName: string; role: string };
 
 const nav: Array<{ view: View; label: string; href: string; icon: typeof LayoutDashboard }> = [
   { view: 'dashboard', label: 'Dashboard', href: '/', icon: LayoutDashboard },
@@ -19,6 +20,8 @@ const nav: Array<{ view: View; label: string; href: string; icon: typeof LayoutD
   { view: 'upload', label: 'Upload candidates', href: '/upload-candidates', icon: FileUp },
   { view: 'talent', label: 'Talent pool', href: '/talent-pool', icon: UserRoundSearch },
   { view: 'candidates', label: 'Candidates', href: '/candidates', icon: Users },
+  { view: 'reports', label: 'Reports', href: '/reports', icon: BarChart3 },
+  { view: 'settings', label: 'Settings', href: '/settings', icon: Settings },
 ];
 
 export function RecruiterApp({ initialView }: { initialView: View }) {
@@ -28,12 +31,25 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
   const [showJobForm, setShowJobForm] = useState(false);
   const [jobList, setJobList] = useState<Job[]>(seedJobs);
   const [notice, setNotice] = useState('');
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [globalQuery, setGlobalQuery] = useState('');
+
+  useEffect(() => {
+    fetch('/api/auth/session').then(async (response) => {
+      if (!response.ok) { router.replace('/login'); return; }
+      const data = await response.json(); setUser(data.user);
+    }).catch(() => router.replace('/login')).finally(() => setAuthLoading(false));
+  }, [router]);
 
   function navigate(item: (typeof nav)[number]) {
     setView(item.view);
     router.push(item.href);
   }
 
+  if (authLoading || !user) return <main className="auth-loading"><span className="brand-mark"><Sparkles size={18} /></span><p>Opening TalentRank AI…</p></main>;
+
+  const initials = user.fullName.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase();
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -42,20 +58,21 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
           {nav.map((item) => <button className={view === item.view ? 'nav-item active' : 'nav-item'} key={item.view} onClick={() => navigate(item)}><item.icon size={18} /><span>{item.label}</span></button>)}
         </nav>
         <div className="sidebar-bottom">
-          <button className="nav-item"><Settings size={18} /><span>Settings</span></button>
-          <div className="user-card"><span className="avatar mint">SK</span><span><b>Suraj K.</b><small>Recruiter</small></span><ChevronDown size={15} /></div>
+          <button className="user-card" onClick={() => { setView('settings'); router.push('/settings'); }}><span className="avatar mint">{initials}</span><span><b>{user.fullName}</b><small>{user.role}</small></span><ChevronDown size={15} /></button>
         </div>
       </aside>
 
       <main className="main-area">
         <header className="topbar">
-          <label className="global-search"><Search size={17} /><input aria-label="Global search" placeholder="Search candidates, jobs, skills..." /><kbd>Ctrl K</kbd></label>
-          <button className="icon-button" aria-label="Notifications"><Bell size={18} /><span className="notification-dot" /></button>
+          <label className="global-search"><Search size={17} /><input aria-label="Global search" value={globalQuery} onChange={(event) => setGlobalQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { setView('talent'); router.push(`/talent-pool?q=${encodeURIComponent(globalQuery)}`); } }} placeholder="Search candidates, jobs, skills..." /><kbd>Enter</kbd></label>
+          <button className="icon-button" aria-label="Notifications" onClick={() => setNotice('You’re all caught up. No new alerts.')}><Bell size={18} /><span className="notification-dot" /></button>
         </header>
-        {view === 'dashboard' && <Dashboard onCandidate={setSelected} onUpload={() => navigate(nav[2])} onTalent={() => navigate(nav[3])} />}
+        {view === 'dashboard' && <Dashboard user={user} onCandidate={setSelected} onUpload={() => navigate(nav[2])} onTalent={() => navigate(nav[3])} onCandidates={() => navigate(nav[4])} />}
         {view === 'jobs' && <Jobs jobs={jobList} onCreate={() => setShowJobForm(true)} onCandidate={setSelected} />}
         {view === 'upload' && <UploadView setNotice={setNotice} />}
         {(view === 'talent' || view === 'candidates') && <TalentPool onCandidate={setSelected} title={view === 'candidates' ? 'Candidates' : 'Talent pool'} />}
+        {view === 'reports' && <Reports />}
+        {view === 'settings' && <SettingsView user={user} setUser={setUser} setNotice={setNotice} />}
       </main>
       {selected && <CandidateDetail candidate={selected} onClose={() => setSelected(null)} setNotice={setNotice} />}
       {showJobForm && <JobForm onClose={() => setShowJobForm(false)} onCreated={(job) => { setJobList((current) => [job, ...current]); setShowJobForm(false); setNotice('Job created and the JD was structured by AI.'); }} />}
@@ -68,9 +85,9 @@ function PageHeading({ eyebrow, title, copy, action }: { eyebrow: string; title:
   return <section className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p>{copy}</p></div>{action}</section>;
 }
 
-function Dashboard({ onCandidate, onUpload, onTalent }: { onCandidate: (candidate: Candidate) => void; onUpload: () => void; onTalent: () => void }) {
+function Dashboard({ user, onCandidate, onUpload, onTalent, onCandidates }: { user: User; onCandidate: (candidate: Candidate) => void; onUpload: () => void; onTalent: () => void; onCandidates: () => void }) {
   return <div className="content">
-    <PageHeading eyebrow="Recruiting workspace" title="Good morning, Suraj" copy="Here’s where your candidate pipeline needs attention." action={<button className="primary-button" onClick={onUpload}><FileUp size={17} /> Upload candidates</button>} />
+    <PageHeading eyebrow="Recruiting workspace" title={`Good morning, ${user.fullName.split(' ')[0]}`} copy="Here’s where your candidate pipeline needs attention." action={<button className="primary-button" onClick={onUpload}><FileUp size={17} /> Upload candidates</button>} />
     <section className="metric-strip" aria-label="Recruiting overview">
       <div><span>Total candidates</span><strong>12,486</strong><small className="positive">+248 this month</small></div><div><span>Open jobs</span><strong>18</strong><small>5 closing soon</small></div><div><span>Strong matches</span><strong>312</strong><small className="positive">Score 80 or higher</small></div><div><span>Interviews</span><strong>27</strong><small>8 this week</small></div>
     </section>
@@ -78,7 +95,7 @@ function Dashboard({ onCandidate, onUpload, onTalent }: { onCandidate: (candidat
       <div className="panel-header"><div><p className="eyebrow">Active ranking</p><div className="job-title-row"><h2>Salesforce QA Engineer</h2><span className="status-pill">Open</span></div><p>Northstar Digital · Remote, US · 426 applicants</p></div><div className="header-actions"><button className="secondary-button" onClick={onTalent}><Sparkles size={16} /> Find in talent pool</button><button className="icon-button" aria-label="Job options"><MoreHorizontal size={18} /></button></div></div>
       <div className="match-summary"><span><i className="excellent" /><b>21</b> Excellent</span><span><i className="strong" /><b>57</b> Strong</span><span><i className="possible" /><b>93</b> Possible</span><span><i className="low" /><b>255</b> Lower match</span><button>Sorted by AI match <ChevronDown size={14} /></button></div>
       <CandidateTable items={candidates} onCandidate={onCandidate} />
-      <div className="panel-footer"><p><ShieldCheck size={14} /> AI supports recruiter review. Scores never trigger automatic rejection.</p><button>View all 426 candidates</button></div>
+      <div className="panel-footer"><p><ShieldCheck size={14} /> AI supports recruiter review. Scores never trigger automatic rejection.</p><button onClick={onCandidates}>View all 426 candidates</button></div>
     </section>
   </div>;
 }
@@ -99,21 +116,31 @@ function UploadView({ setNotice }: { setNotice: (notice: string) => void }) {
   const [files, setFiles] = useState<File[]>([]);
   const [processing, setProcessing] = useState(false);
   const [results, setResults] = useState<Array<{ filename: string; status: string; candidate?: string; error?: string }>>([]);
+  const [jobId, setJobId] = useState('sf-qa');
   function pick(list: FileList | null) { if (list) setFiles((current) => [...current, ...Array.from(list)]); }
   async function processFiles() {
     if (!files.length) return setNotice('Choose at least one resume to process.');
-    setProcessing(true); const data = new FormData(); files.forEach((file) => data.append('files', file)); data.set('jobId', 'sf-qa');
-    try { const response = await fetch('/api/upload', { method: 'POST', body: data }); const payload = await response.json(); setResults(payload.results ?? []); setNotice(response.ok ? 'Resume batch finished processing.' : payload.error); }
-    catch { setNotice('The upload could not be completed. Please retry.'); }
+    setProcessing(true); setResults([]);
+    try {
+      const completed: Array<{ filename: string; status: string; candidate?: string; error?: string }> = [];
+      for (const file of files) {
+        const response = await fetch(`/api/upload?jobId=${encodeURIComponent(jobId)}`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file });
+        const payload = await response.json();
+        completed.push(...(payload.results ?? [{ filename: file.name, status: 'failed', error: payload.error }]));
+        setResults([...completed]);
+      }
+      setNotice('Resume batch finished processing.');
+    }
+    catch { setNotice('The upload could not be completed. Files already processed remain saved.'); }
     finally { setProcessing(false); }
   }
   const processed = results.filter((item) => item.status === 'processed').length;
   const duplicates = results.filter((item) => item.status === 'duplicate').length;
   const failed = results.filter((item) => item.status === 'failed').length;
   return <div className="content narrow-content"><PageHeading eyebrow="Candidate intake" title="Bulk resume upload" copy="Add authorized applicant files. Each resume is stored privately, parsed once, and linked to one candidate master profile." />
-    <section className="upload-layout"><div className="upload-main"><label className="field-label">Match candidates to job<select defaultValue="sf-qa"><option value="sf-qa">Salesforce QA Engineer · Northstar Digital</option><option value="sf-migration">Salesforce Migration Tester · CivicBridge</option><option value="talent">Talent pool only · no current job</option></select></label>
+    <section className="upload-layout"><div className="upload-main"><label className="field-label">Match candidates to job<select value={jobId} onChange={(event) => setJobId(event.target.value)}><option value="sf-qa">Salesforce QA Engineer · Northstar Digital</option><option value="sf-migration">Salesforce Migration Tester · CivicBridge</option><option value="talent">Talent pool only · no current job</option></select></label>
       <div className="drop-zone" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); pick(event.dataTransfer.files); }}><span className="upload-icon"><UploadCloud size={25} /></span><h2>Drop resumes here</h2><p>PDF, DOCX, TXT, XLS or XLSX · files process independently</p><button className="secondary-button" onClick={() => inputRef.current?.click()}>Choose files</button><input ref={inputRef} type="file" hidden multiple accept=".pdf,.docx,.txt,.xls,.xlsx" onChange={(event) => pick(event.target.files)} /></div>
-      {files.length > 0 && <div className="file-queue"><div className="queue-heading"><b>{processing ? `Processing ${files.length} resumes` : `${files.length} resumes ready`}</b><span>{processed} processed · {duplicates} duplicates · {failed} failed</span></div><div className="progress-track"><span style={{ width: `${results.length ? (results.length / files.length) * 100 : processing ? 42 : 0}%` }} /></div>{files.slice(0, 6).map((file, index) => { const result = results[index]; return <div className="file-row" key={`${file.name}-${index}`}><FileText size={16} /><span><b>{file.name}</b><small>{(file.size / 1024).toFixed(0)} KB</small></span>{result ? (result.status === 'failed' ? <AlertTriangle className="failed-icon" size={16} /> : <Check className="success-icon" size={16} />) : processing ? <Clock3 size={16} /> : <Circle size={14} />}</div>; })}<button className="primary-button process-button" disabled={processing} onClick={processFiles}>{processing ? 'Processing securely…' : `Process ${files.length} resumes`}</button></div>}
+      {files.length > 0 && <div className="file-queue"><div className="queue-heading"><b>{processing ? `Processing ${files.length} resumes` : `${files.length} resumes ready`}</b><span>{processed} processed · {duplicates} duplicates · {failed} failed</span></div><div className="progress-track"><span style={{ width: `${results.length ? (results.length / files.length) * 100 : processing ? 42 : 0}%` }} /></div>{files.slice(0, 6).map((file, index) => { const result = results[index]; return <div className="file-row" key={`${file.name}-${index}`}><FileText size={16} /><span><b>{file.name}</b><small>{(file.size / 1024).toFixed(0)} KB</small></span>{result ? (result.status === 'failed' ? <AlertTriangle className="failed-icon" size={16} /> : <Check className="success-icon" size={16} />) : processing ? <Clock3 size={16} /> : <button className="remove-file" aria-label={`Remove ${file.name}`} onClick={() => setFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))}><X size={14} /></button>}</div>; })}<div className="queue-actions"><button className="secondary-button" disabled={processing} onClick={() => { setFiles([]); setResults([]); }}>Clear queue</button><button className="primary-button" disabled={processing} onClick={processFiles}>{processing ? 'Processing securely…' : `Submit and process ${files.length} resumes`}</button></div></div>}
     </div><aside className="workflow-aside"><h3>Secure processing flow</h3>{['Private file storage', 'Duplicate detection', 'Resume parsing', 'AI candidate profile', 'Job-specific scoring', 'Saved to talent pool'].map((step, index) => <div key={step}><span>{index + 1}</span><p><b>{step}</b><small>{index === 1 ? 'Email, phone, profile URL and file fingerprint' : 'Runs independently for each file'}</small></p></div>)}<p className="safety-note"><ShieldCheck size={16} /> One unreadable file never stops the rest of the batch.</p></aside></section>
   </div>;
 }
@@ -128,6 +155,21 @@ function TalentPool({ onCandidate, title }: { onCandidate: (candidate: Candidate
     <div className="filter-row">{['Skills', 'Current title', 'Best-fit role', 'Experience', 'Location', 'Industry', 'Certification', 'Status'].map((filter) => <button key={filter}>{filter}<ChevronDown size={13} /></button>)}</div>
     <section className="ranking-panel talent-results"><div className="panel-header"><div><h2>{query ? `${filtered.length} relevant candidates` : 'Recently updated candidates'}</h2><p>{query ? 'Semantic and structured profile matches, ordered by relevance' : 'Your full saved talent pool remains available for every future job.'}</p></div><button className="secondary-button">Sort: Relevance <ChevronDown size={14} /></button></div><CandidateTable items={filtered} onCandidate={onCandidate} /></section>
   </div>;
+}
+
+function Reports() {
+  const bands = [{ label: 'Excellent match', value: 21, width: 18, tone: 'excellent' }, { label: 'Strong match', value: 57, width: 47, tone: 'strong' }, { label: 'Possible match', value: 93, width: 76, tone: 'possible' }, { label: 'Lower match', value: 255, width: 100, tone: 'low' }];
+  return <div className="content"><PageHeading eyebrow="Recruiting insights" title="Reports" copy="Operational visibility across candidate quality, recruiter movement and active jobs." action={<button className="secondary-button" onClick={() => window.print()}><FileText size={16} /> Export report</button>} /><section className="metric-strip"><div><span>Applications reviewed</span><strong>1,284</strong><small className="positive">+14% this month</small></div><div><span>Review-to-contact</span><strong>28%</strong><small>Across open jobs</small></div><div><span>Contact-to-interview</span><strong>34%</strong><small className="positive">+3.2 points</small></div><div><span>Median review time</span><strong>1.8d</strong><small>Down from 2.4d</small></div></section><section className="report-grid"><article className="report-panel"><div className="panel-header"><div><h2>Match distribution</h2><p>Salesforce QA Engineer · 426 applicants</p></div></div><div className="report-bars">{bands.map((band) => <div key={band.label}><span>{band.label}</span><i><b className={band.tone} style={{ width: `${band.width}%` }} /></i><strong>{band.value}</strong></div>)}</div></article><article className="report-panel"><div className="panel-header"><div><h2>Pipeline movement</h2><p>Last 30 days</p></div></div><div className="pipeline-list">{[['AI Reviewed', 312], ['Recruiter Reviewed', 186], ['Shortlisted', 74], ['Contacted', 48], ['Interviewing', 27], ['Submitted', 16]].map(([label, value], index) => <div key={String(label)}><span>{index + 1}</span><p>{label}</p><b>{value}</b></div>)}</div></article></section></div>;
+}
+
+function SettingsView({ user, setUser, setNotice }: { user: User; setUser: (user: User) => void; setNotice: (notice: string) => void }) {
+  const router = useRouter();
+  const [weights, setWeights] = useState({ mustHave: 35, experience: 25, projects: 20, preferred: 10, evidence: 10 });
+  const [saving, setSaving] = useState(false);
+  const total = Object.values(weights).reduce((sum, value) => sum + value, 0);
+  async function save(event: React.FormEvent<HTMLFormElement>) { event.preventDefault(); setSaving(true); const form = new FormData(event.currentTarget); const payload = { fullName: form.get('fullName'), organizationName: form.get('organizationName'), ...weights }; try { const response = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); const data = await response.json(); if (!response.ok) throw new Error(data.error); setUser(data.user); setNotice('Settings saved successfully.'); } catch (error) { setNotice(error instanceof Error ? error.message : 'Unable to save settings.'); } finally { setSaving(false); } }
+  async function logout() { await fetch('/api/auth/logout', { method: 'POST' }); router.replace('/login'); router.refresh(); }
+  return <div className="content narrow-content"><PageHeading eyebrow="Workspace administration" title="Settings" copy="Manage your recruiter profile, organization and evidence-based scoring defaults." /><form className="settings-layout" onSubmit={save}><section className="settings-main"><div className="settings-section"><div><h2>Recruiter profile</h2><p>This name appears in TalentRank AI and on recruiter notes.</p></div><div className="form-grid settings-fields"><label>Full name<input name="fullName" defaultValue={user.fullName} required /></label><label>Email address<input value={user.email} disabled /></label><label className="full-field">Organization name<input name="organizationName" defaultValue="TalentRank Recruiting" required /></label></div></div><div className="settings-section"><div><h2>Default scoring weights</h2><p>Every score remains candidate × specific job description. Weights must total 100.</p></div><div className="weight-list">{([['mustHave', 'Must-have skills & technologies', 35], ['experience', 'Relevant hands-on experience', 25], ['projects', 'Similar project / domain experience', 20], ['preferred', 'Preferred skills & certifications', 10], ['evidence', 'Quality of resume evidence', 10]] as const).map(([key, label, max]) => <label key={key}><span>{label}</span><input type="range" min="0" max={Math.max(50, max)} value={weights[key]} onChange={(event) => setWeights((current) => ({ ...current, [key]: Number(event.target.value) }))} /><output>{weights[key]}</output></label>)}</div><div className={total === 100 ? 'weight-total valid' : 'weight-total invalid'}><span>Total</span><strong>{total}/100</strong></div></div><div className="settings-section safety-settings"><div><h2>Decision-support safeguards</h2><p>These protections are always active and cannot be disabled.</p></div><div className="safeguard-list"><span><ShieldCheck size={16} /> No automatic rejection from AI scores</span><span><ShieldCheck size={16} /> Protected characteristics are excluded</span><span><ShieldCheck size={16} /> Recruiters can inspect original resume evidence</span><span><ShieldCheck size={16} /> Human notes stay separate from AI content</span></div></div></section><aside className="settings-actions"><button className="primary-button" disabled={saving || total !== 100}><Save size={16} />{saving ? 'Saving…' : 'Save settings'}</button><button type="button" className="secondary-button danger-button" onClick={logout}><LogOut size={16} /> Sign out</button><p>Signed in as<br /><b>{user.email}</b></p></aside></form></div>;
 }
 
 function CandidateDetail({ candidate, onClose, setNotice }: { candidate: Candidate; onClose: () => void; setNotice: (notice: string) => void }) {

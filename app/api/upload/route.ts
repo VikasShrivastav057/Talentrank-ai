@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { analyzeResume } from '@/lib/openai';
 import { createId, DEFAULT_ORG_ID, ensureCoreTables, getBindings } from '@/lib/server';
+import { getSessionUser } from '@/lib/auth';
 
 const supported = new Set(['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'text/plain', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
 
@@ -12,9 +13,19 @@ async function sha256(file: File) {
 export async function POST(request: Request) {
   const results: Array<{ filename: string; status: string; candidate?: string; error?: string }> = [];
   try {
-    const form = await request.formData();
-    const files = form.getAll('files').filter((item): item is File => item instanceof File);
-    const jobId = String(form.get('jobId') ?? 'sf-qa');
+    if (!await getSessionUser(request)) return NextResponse.json({ ok: false, error: 'Sign in required.' }, { status: 401 });
+    const requestType = request.headers.get('content-type') ?? '';
+    let files: File[];
+    let jobId: string;
+    if (requestType.includes('multipart/form-data')) {
+      const form = await request.formData();
+      files = form.getAll('files').filter((item): item is File => item instanceof File);
+      jobId = String(form.get('jobId') ?? 'sf-qa');
+    } else {
+      const filename = decodeURIComponent(request.headers.get('x-file-name') ?? 'resume.txt');
+      files = [new File([await request.arrayBuffer()], filename, { type: requestType || 'application/octet-stream' })];
+      jobId = new URL(request.url).searchParams.get('jobId') ?? 'sf-qa';
+    }
     if (!files.length) return NextResponse.json({ ok: false, error: 'Choose at least one resume.' }, { status: 400 });
     await ensureCoreTables();
     const { DB, FILES } = getBindings();
