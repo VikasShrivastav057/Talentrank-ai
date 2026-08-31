@@ -61,12 +61,13 @@ export async function POST(request: Request) {
     if (file.size > maxFileSize * 1024 * 1024)
       throw new Error(`File exceeds the ${maxFileSize} MB processing limit.`);
 
-    hash = await sha256(file);
+    const rawHash = await sha256(file);
+    hash = `${user.organization_id}:${rawHash}`;
     const duplicate = intake.duplicateDetection
       ? await DB.prepare(
-          'SELECT candidate_resumes.candidate_id, candidates.full_name FROM candidate_resumes JOIN candidates ON candidates.id = candidate_resumes.candidate_id WHERE candidate_resumes.resume_hash = ? LIMIT 1',
+          'SELECT candidate_resumes.candidate_id, candidates.full_name FROM candidate_resumes JOIN candidates ON candidates.id = candidate_resumes.candidate_id WHERE candidates.organization_id = ? AND candidate_resumes.resume_hash IN (?, ?) LIMIT 1',
         )
-          .bind(hash)
+          .bind(user.organization_id, hash, rawHash)
           .first<{ candidate_id: string; full_name: string }>()
       : null;
     if (duplicate)

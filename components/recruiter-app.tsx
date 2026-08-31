@@ -57,6 +57,19 @@ type Job = {
   updatedAt: number;
 };
 type User = { id: string; email: string; fullName: string; role: string };
+type DirectoryEntryHandle = {
+  kind: 'file' | 'directory';
+  name: string;
+  getFile?: () => Promise<File>;
+  values?: () => AsyncIterable<DirectoryEntryHandle>;
+};
+type DirectoryPickerWindow = Window & {
+  showDirectoryPicker?: (options?: {
+    id?: string;
+    mode?: 'read';
+    startIn?: 'downloads';
+  }) => Promise<DirectoryEntryHandle>;
+};
 type Candidate = {
   id: string;
   name: string;
@@ -326,6 +339,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
             setActiveJobId={setActiveJobId}
             setNotice={setNotice}
             onProcessed={refreshData}
+            onViewTalent={() => navigate(nav[3])}
           />
         )}
         {(view === 'talent' || view === 'candidates') && (
@@ -743,12 +757,14 @@ function UploadView({
   setActiveJobId,
   setNotice,
   onProcessed,
+  onViewTalent,
 }: {
   jobs: Job[];
   activeJobId: string;
   setActiveJobId: (id: string) => void;
   setNotice: (notice: string) => void;
   onProcessed: () => Promise<void>;
+  onViewTalent: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
@@ -768,7 +784,7 @@ function UploadView({
       error?: string;
     }>
   >([]);
-  function pick(list: FileList | null) {
+  function pick(list: ArrayLike<File> | null) {
     if (!list) return;
     const accepted = Array.from(list).filter((file) =>
       /\.(pdf|doc|docx|txt)$/i.test(file.name),
@@ -789,6 +805,45 @@ function UploadView({
       setNotice(
         'Unsupported files were skipped. Use PDF, DOC, DOCX, or TXT resumes.',
       );
+  }
+  async function chooseFolder() {
+    const directoryPicker = (window as DirectoryPickerWindow)
+      .showDirectoryPicker;
+    if (!directoryPicker) {
+      folderRef.current?.click();
+      return;
+    }
+    try {
+      const directory = await directoryPicker({
+        id: 'linkedin-resume-downloads',
+        mode: 'read',
+        startIn: 'downloads',
+      });
+      const selected: File[] = [];
+      async function collect(handle: DirectoryEntryHandle) {
+        if (handle.kind === 'file' && handle.getFile) {
+          const file = await handle.getFile();
+          if (/\.(pdf|doc|docx|txt)$/i.test(file.name)) selected.push(file);
+          return;
+        }
+        if (handle.values)
+          for await (const child of handle.values()) await collect(child);
+      }
+      await collect(directory);
+      if (!selected.length) {
+        setNotice(
+          'No PDF, DOC, DOCX, or TXT resumes were found in that folder.',
+        );
+        return;
+      }
+      pick(selected);
+      setNotice(
+        `${selected.length} resume${selected.length === 1 ? '' : 's'} loaded from ${directory.name}. Review the queue, then submit and process.`,
+      );
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      folderRef.current?.click();
+    }
   }
   async function processFiles() {
     if (!files.length)
@@ -832,12 +887,31 @@ function UploadView({
         }
         setResults([...completed]);
       }
-      await onProcessed();
       const succeeded = completed.filter(
         (item) => item.status === 'processed',
       ).length;
+      const reused = completed.filter(
+        (item) => item.status === 'duplicate',
+      ).length;
+      const stored = succeeded + reused;
+      await onProcessed();
+      const verification = await fetch('/api/candidates');
+      const verificationData = (await verification.json()) as {
+        candidates?: Candidate[];
+      };
+      const visibleIds = new Set(
+        (verificationData.candidates ?? []).map((candidate) => candidate.id),
+      );
+      const savedIds = completed
+        .filter((item) => item.status !== 'failed' && item.candidateId)
+        .map((item) => item.candidateId as string);
+      const allVisible =
+        verification.ok &&
+        savedIds.every((candidateId) => visibleIds.has(candidateId));
       setNotice(
-        `${succeeded} resume${succeeded === 1 ? '' : 's'} processed and saved to the live ranking.`,
+        allVisible
+          ? `${stored} resume${stored === 1 ? '' : 's'} verified in the talent pool${reused ? `, including ${reused} existing candidate${reused === 1 ? '' : 's'}` : ''}.`
+          : 'Processing completed, but the saved candidate could not be verified. Please retry this file; it will not create a duplicate.',
       );
     } catch {
       setNotice(
@@ -913,9 +987,9 @@ function UploadView({
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => folderRef.current?.click()}
+                onClick={() => void chooseFolder()}
               >
-                Choose folder
+                Choose LinkedIn downloads folder
               </button>
             </div>
             <input
@@ -1024,6 +1098,16 @@ function UploadView({
                     ? `Processing ${currentIndex + 1}/${files.length}…`
                     : `Submit and process ${files.length} resume${files.length === 1 ? '' : 's'}`}
                 </button>
+                {results.some((item) => item.status !== 'failed') &&
+                  !processing && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={onViewTalent}
+                    >
+                      View in talent pool
+                    </button>
+                  )}
               </div>
             </div>
           )}
