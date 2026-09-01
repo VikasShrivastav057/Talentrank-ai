@@ -64,19 +64,6 @@ type Job = {
   updatedAt: number;
 };
 type User = { id: string; email: string; fullName: string; role: string };
-type DirectoryEntryHandle = {
-  kind: 'file' | 'directory';
-  name: string;
-  getFile?: () => Promise<File>;
-  values?: () => AsyncIterable<DirectoryEntryHandle>;
-};
-type DirectoryPickerWindow = Window & {
-  showDirectoryPicker?: (options?: {
-    id?: string;
-    mode?: 'read';
-    startIn?: 'downloads';
-  }) => Promise<DirectoryEntryHandle>;
-};
 type Candidate = {
   id: string;
   name: string;
@@ -968,44 +955,21 @@ function UploadView({
         'Unsupported files were skipped. Use PDF, DOC, DOCX, or TXT resumes.',
       );
   }
-  async function chooseFolder() {
-    const directoryPicker = (window as DirectoryPickerWindow)
-      .showDirectoryPicker;
-    if (!directoryPicker) {
-      folderRef.current?.click();
-      return;
-    }
-    try {
-      const directory = await directoryPicker({
-        id: 'linkedin-resume-downloads',
-        mode: 'read',
-        startIn: 'downloads',
-      });
-      const selected: File[] = [];
-      async function collect(handle: DirectoryEntryHandle) {
-        if (handle.kind === 'file' && handle.getFile) {
-          const file = await handle.getFile();
-          if (/\.(pdf|doc|docx|txt)$/i.test(file.name)) selected.push(file);
-          return;
-        }
-        if (handle.values)
-          for await (const child of handle.values()) await collect(child);
-      }
-      await collect(directory);
-      if (!selected.length) {
-        setNotice(
-          'No PDF, DOC, DOCX, or TXT resumes were found in that folder.',
-        );
-        return;
-      }
-      pick(selected);
-      setNotice(
-        `${selected.length} resume${selected.length === 1 ? '' : 's'} loaded from ${directory.name}. Review the queue, then submit and process.`,
-      );
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return;
-      folderRef.current?.click();
-    }
+  function chooseFolder() {
+    folderRef.current?.click();
+  }
+  function pickFolder(list: FileList | null) {
+    if (!list) return;
+    const selected = Array.from(list).filter((file) =>
+      /\.(pdf|doc|docx|txt)$/i.test(file.name),
+    );
+    const directoryName = selected[0]?.webkitRelativePath.split('/')[0];
+    pick(list);
+    setNotice(
+      selected.length
+        ? `${selected.length} resume${selected.length === 1 ? '' : 's'} loaded${directoryName ? ` from ${directoryName}` : ''}. Review the queue, then submit and process.`
+        : 'No PDF, DOC, DOCX, or TXT resumes were found in that folder.',
+    );
   }
   async function processFiles() {
     if (!files.length)
@@ -1149,9 +1113,9 @@ function UploadView({
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => void chooseFolder()}
+                onClick={chooseFolder}
               >
-                Choose LinkedIn downloads folder
+                Select LinkedIn resume folder
               </button>
             </div>
             <input
@@ -1160,7 +1124,10 @@ function UploadView({
               hidden
               multiple
               accept=".pdf,.doc,.docx,.txt"
-              onChange={(event) => pick(event.target.files)}
+              onChange={(event) => {
+                pickFolder(event.target.files);
+                event.target.value = '';
+              }}
             />
             <input
               ref={folderRef}
