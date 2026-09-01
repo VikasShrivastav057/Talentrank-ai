@@ -222,6 +222,11 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
     if (!user) return;
     setDataLoading(true);
     try {
+      const knownJobId = preferredJobId || activeJobIdRef.current;
+      const earlyCandidateRequest =
+        initialView === 'talent' || knownJobId
+          ? refreshCandidates(initialView === 'talent' ? '' : knownJobId)
+          : null;
       const response = await fetch('/api/jobs');
       const data = (await response.json()) as { jobs?: Job[]; error?: string };
       if (!response.ok) throw new Error(data.error);
@@ -233,7 +238,8 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
         activeJobIdRef.current = nextJobId;
         setActiveJobId(nextJobId);
       }
-      await refreshCandidates(nextJobId);
+      if (earlyCandidateRequest) await earlyCandidateRequest;
+      else await refreshCandidates(nextJobId);
     } catch (error) {
       setNotice(
         error instanceof Error
@@ -243,7 +249,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
     } finally {
       setDataLoading(false);
     }
-  }, [user, refreshCandidates]);
+  }, [user, initialView, refreshCandidates]);
 
   useEffect(() => {
     if (user) queueMicrotask(() => void refreshData());
@@ -252,6 +258,9 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
   function navigate(item: (typeof nav)[number]) {
     if (item.view === 'talent' || item.view === 'candidates') {
       setRankingMinScore(0);
+      void refreshCandidates(
+        item.view === 'talent' ? '' : activeJobIdRef.current,
+      );
     }
     setView(item.view);
     router.push(item.href);
@@ -410,7 +419,11 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
             candidates={candidateList}
             onCandidate={openCandidate}
             title={view === 'candidates' ? 'Candidates' : 'Talent pool'}
-            activeJob={jobList.find((job) => job.id === activeJobId)}
+            activeJob={
+              view === 'candidates'
+                ? jobList.find((job) => job.id === activeJobId)
+                : undefined
+            }
             initialMinScore={rankingMinScore}
           />
         )}
