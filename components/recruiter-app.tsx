@@ -184,6 +184,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
   const [jobList, setJobList] = useState<Job[]>([]);
   const [candidateList, setCandidateList] = useState<Candidate[]>([]);
   const [activeJobId, setActiveJobId] = useState(requestedJobId);
+  const activeJobIdRef = useRef(requestedJobId);
   const [rankingMinScore, setRankingMinScore] = useState(requestedMinScore);
   const [dataLoading, setDataLoading] = useState(true);
   const [notice, setNotice] = useState('');
@@ -206,7 +207,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
   }, [router]);
 
   const refreshCandidates = useCallback(
-    async (jobId = activeJobId) => {
+    async (jobId: string) => {
       const response = await fetch(
         `/api/candidates${jobId ? `?jobId=${encodeURIComponent(jobId)}` : ''}`,
       );
@@ -214,10 +215,10 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
       const data = (await response.json()) as { candidates?: Candidate[] };
       setCandidateList(data.candidates ?? []);
     },
-    [activeJobId],
+    [],
   );
 
-  const refreshData = useCallback(async () => {
+  const refreshData = useCallback(async (preferredJobId = '') => {
     if (!user) return;
     setDataLoading(true);
     try {
@@ -226,8 +227,12 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
       if (!response.ok) throw new Error(data.error);
       const nextJobs = data.jobs ?? [];
       setJobList(nextJobs);
-      const nextJobId = activeJobId || nextJobs[0]?.id || '';
-      if (nextJobId !== activeJobId) setActiveJobId(nextJobId);
+      const nextJobId =
+        preferredJobId || activeJobIdRef.current || nextJobs[0]?.id || '';
+      if (nextJobId !== activeJobIdRef.current) {
+        activeJobIdRef.current = nextJobId;
+        setActiveJobId(nextJobId);
+      }
       await refreshCandidates(nextJobId);
     } catch (error) {
       setNotice(
@@ -238,7 +243,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
     } finally {
       setDataLoading(false);
     }
-  }, [user, activeJobId, refreshCandidates]);
+  }, [user, refreshCandidates]);
 
   useEffect(() => {
     if (user) queueMicrotask(() => void refreshData());
@@ -254,12 +259,19 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
 
   function reviewJobRanking(jobId: string, strongOnly: boolean) {
     const minimumScore = strongOnly ? 80 : 0;
+    activeJobIdRef.current = jobId;
     setActiveJobId(jobId);
     setRankingMinScore(minimumScore);
     setView('candidates');
     router.push(
       `/candidates?jobId=${encodeURIComponent(jobId)}&minScore=${minimumScore}`,
     );
+    void refreshCandidates(jobId);
+  }
+
+  function changeActiveJob(jobId: string) {
+    activeJobIdRef.current = jobId;
+    setActiveJobId(jobId);
     void refreshCandidates(jobId);
   }
 
@@ -368,7 +380,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
             jobs={jobList}
             candidates={candidateList}
             activeJobId={activeJobId}
-            setActiveJobId={setActiveJobId}
+            setActiveJobId={changeActiveJob}
             onCandidate={openCandidate}
             onUpload={() => navigate(nav[2])}
             onTalent={() => navigate(nav[3])}
@@ -386,7 +398,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
           <UploadView
             jobs={jobList}
             activeJobId={activeJobId}
-            setActiveJobId={setActiveJobId}
+            setActiveJobId={changeActiveJob}
             setNotice={setNotice}
             onProcessed={refreshData}
             onViewTalent={() => navigate(nav[3])}
@@ -422,10 +434,11 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
           onClose={() => setShowJobForm(false)}
           onCreated={(job) => {
             setJobList((current) => [job, ...current]);
+            activeJobIdRef.current = job.id;
             setActiveJobId(job.id);
             setShowJobForm(false);
             setNotice('Job created. You can upload resumes against it now.');
-            void refreshData();
+            void refreshData(job.id);
           }}
         />
       )}

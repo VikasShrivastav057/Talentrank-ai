@@ -36,27 +36,58 @@ export async function GET(request: Request) {
           .bind(jobId, user.organization_id)
           .first<{ id: string; title: string; jd_text: string }>()
       : null;
+    if (!rows.results.length)
+      return NextResponse.json({
+        ok: true,
+        candidates: [],
+        metrics: { totalCandidates: 0, strongMatches: 0 },
+      });
+    const [resumeBatches, scoreBatches, applicationBatches, bestFitBatches] =
+      await Promise.all([
+        DB.batch(
+          rows.results.map((row) =>
+            DB.prepare(
+              'SELECT id, original_filename, storage_path, content_type, uploaded_at, resume_text FROM candidate_resumes WHERE candidate_id = ? ORDER BY uploaded_at DESC',
+            ).bind(row.id),
+          ),
+        ),
+        DB.batch(
+          rows.results.map((row) =>
+            jobId
+              ? DB.prepare(
+                  'SELECT * FROM candidate_job_scores WHERE candidate_id = ? AND job_id = ? LIMIT 1',
+                ).bind(row.id, jobId)
+              : DB.prepare(
+                  'SELECT * FROM candidate_job_scores WHERE candidate_id = ? ORDER BY scored_at DESC LIMIT 1',
+                ).bind(row.id),
+          ),
+        ),
+        DB.batch(
+          rows.results.map((row) =>
+            DB.prepare(
+              'SELECT applications.application_date, applications.status, jobs.id AS job_id, jobs.title, candidate_job_scores.overall_score FROM applications JOIN jobs ON jobs.id = applications.job_id LEFT JOIN candidate_job_scores ON candidate_job_scores.candidate_id = applications.candidate_id AND candidate_job_scores.job_id = applications.job_id WHERE applications.candidate_id = ? ORDER BY applications.application_date DESC',
+            ).bind(row.id),
+          ),
+        ),
+        DB.batch(
+          rows.results.map((row) =>
+            DB.prepare(
+              'SELECT job_title, confidence, reason FROM candidate_best_fit_titles WHERE candidate_id = ? ORDER BY confidence DESC',
+            ).bind(row.id),
+          ),
+        ),
+      ]);
     const candidates = await mapWithConcurrency(
       rows.results,
       8,
-      async (row) => {
-        const resumes = await DB.prepare(
-          'SELECT id, original_filename, storage_path, content_type, uploaded_at, resume_text FROM candidate_resumes WHERE candidate_id = ? ORDER BY uploaded_at DESC',
-        )
-          .bind(row.id)
-          .all<Record<string, unknown>>();
+      async (row, index) => {
+        const resumes = resumeBatches[index] as D1Result<
+          Record<string, unknown>
+        >;
         const latestResume = resumes.results[0];
-        let score = jobId
-          ? await DB.prepare(
-              'SELECT * FROM candidate_job_scores WHERE candidate_id = ? AND job_id = ? LIMIT 1',
-            )
-              .bind(row.id, jobId)
-              .first<Record<string, unknown>>()
-          : await DB.prepare(
-              'SELECT * FROM candidate_job_scores WHERE candidate_id = ? ORDER BY scored_at DESC LIMIT 1',
-            )
-              .bind(row.id)
-              .first<Record<string, unknown>>();
+        let score = (scoreBatches[index] as D1Result<
+          Record<string, unknown>
+        >).results[0];
         const repairedProfile = shouldRepairProfile(row, latestResume, score)
           ? await repairStoredProfile(DB, FILES, row, latestResume)
           : null;
@@ -100,16 +131,16 @@ export async function GET(request: Request) {
             // Keep the profile visible even if one candidate cannot be scored.
           }
         }
-        const applications = await DB.prepare(
-          'SELECT applications.application_date, applications.status, jobs.id AS job_id, jobs.title, candidate_job_scores.overall_score FROM applications JOIN jobs ON jobs.id = applications.job_id LEFT JOIN candidate_job_scores ON candidate_job_scores.candidate_id = applications.candidate_id AND candidate_job_scores.job_id = applications.job_id WHERE applications.candidate_id = ? ORDER BY applications.application_date DESC',
-        )
-          .bind(row.id)
-          .all<Record<string, unknown>>();
-        const bestFits = await DB.prepare(
-          'SELECT job_title, confidence, reason FROM candidate_best_fit_titles WHERE candidate_id = ? ORDER BY confidence DESC',
-        )
-          .bind(row.id)
-          .all<Record<string, unknown>>();
+        const applications = applicationBatches[index] as D1Result<
+          Record<string, unknown>
+        >;
+        const bestFits = repairedProfile
+          ? await DB.prepare(
+              'SELECT job_title, confidence, reason FROM candidate_best_fit_titles WHERE candidate_id = ? ORDER BY confidence DESC',
+            )
+              .bind(row.id)
+              .all<Record<string, unknown>>()
+          : (bestFitBatches[index] as D1Result<Record<string, unknown>>);
         const name = String(row.full_name);
         const title = textValue(row.current_title, 'Candidate');
         const skills = safeJson<string[]>(row.skills_json, []);
@@ -254,7 +285,7 @@ function shouldRepairProfile(
 async function mapWithConcurrency<T, R>(
   items: T[],
   limit: number,
-  mapper: (item: T) => Promise<R>,
+  mapper: (item: T, index: number) => Promise<R>,
 ) {
   const results = Array.from<R>({ length: items.length });
   let nextIndex = 0;
@@ -263,7 +294,10 @@ async function mapWithConcurrency<T, R>(
       while (nextIndex < items.length) {
         const currentIndex = nextIndex;
         nextIndex += 1;
-        results[currentIndex] = await mapper(items[currentIndex]);
+        results[currentIndex] = await mapper(
+          items[currentIndex],
+          currentIndex,
+        );
       }
     }),
   );
