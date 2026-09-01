@@ -67,7 +67,7 @@ export async function GET(request: Request) {
     await seedDefaultJob(user.organization_id);
     const rows = await getBindings()
       .DB.prepare(
-        `SELECT jobs.*, COUNT(DISTINCT applications.id) AS applicants, SUM(CASE WHEN candidate_job_scores.overall_score >= 80 THEN 1 ELSE 0 END) AS strong_matches FROM jobs LEFT JOIN applications ON applications.job_id = jobs.id LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id AND candidate_job_scores.candidate_id = applications.candidate_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC`,
+        `SELECT jobs.*, COUNT(DISTINCT candidate_job_scores.candidate_id) AS applicants, SUM(CASE WHEN candidate_job_scores.overall_score >= 80 THEN 1 ELSE 0 END) AS strong_matches FROM jobs LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id LEFT JOIN candidates ON candidates.id = candidate_job_scores.candidate_id AND candidates.organization_id = jobs.organization_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC`,
       )
       .bind(user.organization_id)
       .all<Record<string, unknown>>();
@@ -76,15 +76,14 @@ export async function GET(request: Request) {
         const highScorers = await getBindings()
           .DB.prepare(
             `SELECT candidates.current_title, candidates.skills_json, candidate_resumes.resume_text
-             FROM applications
-             JOIN candidates ON candidates.id = applications.candidate_id
-             JOIN candidate_job_scores ON candidate_job_scores.candidate_id = candidates.id AND candidate_job_scores.job_id = applications.job_id
+             FROM candidate_job_scores
+             JOIN candidates ON candidates.id = candidate_job_scores.candidate_id
              LEFT JOIN candidate_resumes ON candidate_resumes.id = (
                SELECT id FROM candidate_resumes AS latest_resume
                WHERE latest_resume.candidate_id = candidates.id
                ORDER BY latest_resume.uploaded_at DESC LIMIT 1
              )
-             WHERE applications.job_id = ? AND candidate_job_scores.overall_score >= 80`,
+             WHERE candidate_job_scores.job_id = ? AND candidate_job_scores.overall_score >= 80`,
           )
           .bind(row.id)
           .all<Record<string, unknown>>();

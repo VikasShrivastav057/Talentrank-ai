@@ -77,6 +77,7 @@ type Candidate = {
   experience: number;
   relevantExperience: number;
   score: number;
+  hasJobScore?: boolean;
   scoreBreakdown?: {
     mustHave: number;
     experience: number;
@@ -632,9 +633,11 @@ function Dashboard({
 function CandidateTable({
   items,
   onCandidate,
+  showJobScore = true,
 }: {
   items: Candidate[];
   onCandidate: (candidate: Candidate, tab?: CandidateDetailTab) => void;
+  showJobScore?: boolean;
 }) {
   if (!items.length)
     return (
@@ -652,15 +655,15 @@ function CandidateTable({
       <table>
         <thead>
           <tr>
-            <th>Rank</th>
+            {showJobScore && <th>Rank</th>}
             <th>Candidate</th>
-            <th>AI match</th>
+            {showJobScore && <th>JD match</th>}
             <th>Relevant exp.</th>
             <th>Best-fit roles</th>
             <th>Strongest skills</th>
             <th>Screening questions</th>
             <th>Resume red flags</th>
-            <th>Missing / unclear</th>
+            {showJobScore && <th>Missing / unclear</th>}
             <th>Status</th>
           </tr>
         </thead>
@@ -676,7 +679,7 @@ function CandidateTable({
               }}
               className="clickable-row"
             >
-              <td className="rank">{index + 1}</td>
+              {showJobScore && <td className="rank">{index + 1}</td>}
               <td aria-label={`Candidate ${candidate.name}`}>
                 <div className="candidate-cell">
                   <span className={`avatar tone-${index % 5}`}>
@@ -688,7 +691,7 @@ function CandidateTable({
                   </span>
                 </div>
               </td>
-              <td aria-label={`AI match ${candidate.score || 'not scored'}`}>
+              {showJobScore && <td aria-label={`JD match ${candidate.score || 'not scored'}`}>
                 <div className="score-cell">
                   <span
                     className={
@@ -714,7 +717,7 @@ function CandidateTable({
                     <small>Evidence based</small>
                   </span>
                 </div>
-              </td>
+              </td>}
               <td>{candidate.relevantExperience || 0} yrs</td>
               <td>
                 <div className="role-fit-list">
@@ -774,11 +777,11 @@ function CandidateTable({
                   </span>
                 </button>
               </td>
-              <td>
+              {showJobScore && <td>
                 <span className="missing">
                   {candidate.missing[0] ?? 'None flagged'}
                 </span>
-              </td>
+              </td>}
               <td>
                 <button
                   aria-label={`Change status for ${candidate.name}`}
@@ -870,12 +873,11 @@ function Jobs({
             </p>
             <div className="job-stats">
               <span>
-                <b>{job.applicants}</b> applicants
+                <b>{job.applicants}</b> candidates scored
               </span>
               <button
                 type="button"
                 className="job-stat-button"
-                disabled={!job.strongMatches}
                 onClick={() => onReviewRanking(job.id, true)}
                 aria-label={`View ${job.strongMatches} strong matches for ${job.title}`}
               >
@@ -887,10 +889,9 @@ function Jobs({
                 Updated {new Date(job.updatedAt).toLocaleDateString()}
               </small>
               <button
-                disabled={!job.applicants}
                 onClick={() => onReviewRanking(job.id, false)}
               >
-                Review ranking
+                {job.applicants ? 'Review JD ranking' : 'Scan talent pool'}
               </button>
             </div>
           </article>
@@ -1290,7 +1291,7 @@ function TalentPool({
   const [searching, setSearching] = useState(false);
   const [minScore, setMinScore] = useState(initialMinScore);
   const [sort, setSort] = useState<'score' | 'experience' | 'date' | 'name'>(
-    'score',
+    activeJob ? 'score' : 'experience',
   );
   const filtered = useMemo(() => {
     const terms = query
@@ -1358,7 +1359,7 @@ function TalentPool({
         </label>
       </section>
       <div className="filter-row">
-        <label>
+        {activeJob && <label>
           Minimum score
           <select
             value={minScore}
@@ -1370,14 +1371,14 @@ function TalentPool({
             <option value="70">70+</option>
             <option value="60">60+</option>
           </select>
-        </label>
+        </label>}
         <label>
           Sort by
           <select
             value={sort}
             onChange={(event) => setSort(event.target.value as typeof sort)}
           >
-            <option value="score">AI score</option>
+            {activeJob && <option value="score">JD match score</option>}
             <option value="experience">Total experience</option>
             <option value="date">Application date</option>
             <option value="name">Name</option>
@@ -1388,7 +1389,7 @@ function TalentPool({
           onClick={() => {
             setQuery('');
             setMinScore(0);
-            setSort('score');
+            setSort(activeJob ? 'score' : 'experience');
           }}
         >
           Clear filters
@@ -1416,7 +1417,7 @@ function TalentPool({
             {filtered.length} live result{filtered.length === 1 ? '' : 's'}
           </span>
         </div>
-        <CandidateTable items={filtered} onCandidate={onCandidate} />
+        <CandidateTable items={filtered} onCandidate={onCandidate} showJobScore={Boolean(activeJob)} />
       </section>
     </div>
   );
@@ -1922,7 +1923,7 @@ function CandidateDetail({
                 <ResumeContent candidate={candidate} />
               </div>
               <div className="analysis-pane">
-                <div className="overall-score">
+                {candidate.scoreBreakdown ? <div className="overall-score">
                   <div>
                     <p>Overall AI match</p>
                     <strong>
@@ -1943,8 +1944,8 @@ function CandidateDetail({
                     <ShieldCheck size={15} /> Decision support only. Review
                     resume evidence before acting.
                   </p>
-                </div>
-                <ScoreBreakdown candidate={candidate} />
+                </div> : <div className="analysis-section"><h3>No Talent Pool score</h3><p className="recommendation-copy">Scores appear only after you open a specific Job ranking. The Talent Pool keeps this profile neutral and reusable.</p></div>}
+                {candidate.scoreBreakdown && <ScoreBreakdown candidate={candidate} />}
                 <div className="analysis-section">
                   <h3>Primary-role alignment</h3>
                   <p className="recommendation-copy">

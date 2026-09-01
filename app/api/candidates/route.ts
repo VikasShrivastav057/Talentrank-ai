@@ -58,7 +58,7 @@ export async function GET(request: Request) {
                   'SELECT * FROM candidate_job_scores WHERE candidate_id = ? AND job_id = ? LIMIT 1',
                 ).bind(row.id, jobId)
               : DB.prepare(
-                  'SELECT * FROM candidate_job_scores WHERE candidate_id = ? ORDER BY scored_at DESC LIMIT 1',
+                  'SELECT * FROM candidate_job_scores WHERE 1 = 0 AND candidate_id = ?',
                 ).bind(row.id),
           ),
         ),
@@ -189,6 +189,7 @@ export async function GET(request: Request) {
           projects: safeJson(row.projects_json, []),
           previousCompanies: safeJson(row.previous_companies_json, []),
           score: Number(score?.overall_score ?? 0),
+          hasJobScore: Boolean(selectedJob && score),
           scoreBreakdown: score
             ? {
                 mustHave: Number(score.must_have_score),

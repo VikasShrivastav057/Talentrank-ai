@@ -10,6 +10,21 @@ import { evaluateRoleAlignment } from './candidate-insights';
 
 type JsonSchema = Record<string, unknown>;
 
+const JOB_SKILL_CATALOG = [
+  'Salesforce', 'Sales Cloud', 'Service Cloud', 'Experience Cloud', 'Apex', 'LWC',
+  'Selenium', 'Cypress', 'Playwright', 'Postman', 'API Testing', 'Regression Testing',
+  'Java', 'JavaScript', 'TypeScript', 'Python', 'C#', '.NET', 'React', 'Angular', 'Vue', 'Node.js',
+  'AWS', 'Azure', 'Google Cloud', 'Docker', 'Kubernetes', 'Terraform', 'DevOps', 'CI/CD',
+  'SQL', 'PostgreSQL', 'MySQL', 'MongoDB', 'Snowflake', 'Databricks', 'Power BI', 'Tableau',
+  'Machine Learning', 'Data Engineering', 'Data Analysis', 'ETL', 'Spark', 'Kafka',
+  'SAP', 'Oracle', 'Workday', 'ServiceNow', 'JIRA', 'Confluence', 'Agile', 'Scrum',
+  'Project Management', 'Program Management', 'Product Management', 'Business Analysis',
+  'Accounting', 'Financial Analysis', 'FP&A', 'Bookkeeping', 'QuickBooks', 'Excel',
+  'Recruiting', 'Talent Acquisition', 'Human Resources', 'Payroll', 'Employee Relations',
+  'Sales', 'Business Development', 'Customer Success', 'Marketing', 'SEO', 'Operations',
+  'Supply Chain', 'Procurement', 'Logistics', 'Healthcare', 'Banking', 'Insurance',
+];
+
 async function structuredResponse(
   name: string,
   schema: JsonSchema,
@@ -81,18 +96,9 @@ export async function analyzeJobDescription(jd: string) {
       ],
     );
   } catch {
-    const skills = [
-      'Salesforce',
-      'Sales Cloud',
-      'Service Cloud',
-      'Selenium',
-      'Postman',
-      'SOQL',
-      'API Testing',
-      'Migration Testing',
-      'JIRA',
-      'SQL',
-    ].filter((skill) => jd.toLowerCase().includes(skill.toLowerCase()));
+    const skills = JOB_SKILL_CATALOG.filter((skill) =>
+      jd.toLowerCase().includes(skill.toLowerCase()),
+    );
     const title =
       jd
         .match(
@@ -179,41 +185,9 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
             line,
           ),
       );
-  const skills = [
-    'Salesforce',
-    'Sales Cloud',
-    'Service Cloud',
-    'Experience Cloud',
-    'Selenium',
-    'Cypress',
-    'Playwright',
-    'WebdriverIO',
-    'Cucumber',
-    'Tosca',
-    'Appium',
-    'Postman',
-    'REST APIs',
-    'SOAP',
-    'SOQL',
-    'API Testing',
-    'Migration Testing',
-    'Regression Testing',
-    'Exploratory Testing',
-    'UAT',
-    'JIRA',
-    'Azure DevOps',
-    'BrowserStack',
-    'Data Loader',
-    'SQL',
-    'Java',
-    'JavaScript',
-    'TypeScript',
-    'Python',
-    'AWS',
-    'Azure',
-    'React',
-    'Node.js',
-  ].filter((skill) => readable.toLowerCase().includes(skill.toLowerCase()));
+  const skills = JOB_SKILL_CATALOG.filter((skill) =>
+    readable.toLowerCase().includes(skill.toLowerCase()),
+  );
   const email =
     readable.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] ?? null;
   const phone =
@@ -237,7 +211,7 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
     .slice(0, 8);
   const title =
     readable.match(
-      /\b(?:Senior |Lead |Principal |Semi-Senior )?(?:Salesforce )?(?:Quality Assurance|Software Quality|Quality|QA|Test Automation|Automation|API|Test)(?: Engineer| Analyst| Tester| Lead| Manager| Architect)\b/i,
+      /\b(?:Senior |Lead |Principal |Staff |Junior )?(?:[A-Za-z+#.]+\s+){0,3}(?:Engineer|Developer|Analyst|Consultant|Recruiter|Accountant|Designer|Specialist|Administrator|Manager|Architect|Tester|Director)\b/i,
     )?.[0] ?? 'Candidate profile';
   const certifications = [
     'Salesforce Administrator',
@@ -263,7 +237,7 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
       ? 'Quality Engineering Lead'
       : null,
     skills.includes('Salesforce') ? 'Salesforce Test Engineer' : null,
-    title === 'Candidate profile' ? 'Quality Assurance Engineer' : title,
+    title === 'Candidate profile' ? null : title,
   ].filter((role): role is string => Boolean(role));
   return {
     full_name: detectedName || baseName || 'Candidate pending review',
@@ -468,29 +442,9 @@ export async function scoreCandidateForJob(
     const matched = (profile.skills ?? []).filter((skill) =>
       jd.includes(skill.toLowerCase()),
     );
-    const jobSkills = [
-      'Salesforce',
-      'Sales Cloud',
-      'Service Cloud',
-      'Experience Cloud',
-      'Selenium',
-      'Cypress',
-      'Playwright',
-      'Postman',
-      'SOQL',
-      'API Testing',
-      'Migration Testing',
-      'JIRA',
-      'SQL',
-      'Java',
-      'JavaScript',
-      'TypeScript',
-      'Python',
-      'AWS',
-      'Azure',
-      'React',
-      'Node.js',
-    ].filter((skill) => jd.includes(skill.toLowerCase()));
+    const jobSkills = JOB_SKILL_CATALOG.filter((skill) =>
+      jd.includes(skill.toLowerCase()),
+    );
     const evidence = [
       ...(profile.evidence ?? []),
       ...(profile.projects ?? []),
@@ -499,9 +453,7 @@ export async function scoreCandidateForJob(
       const normalized = item.toLowerCase();
       return (
         matched.some((skill) => normalized.includes(skill.toLowerCase())) ||
-        /quality|\bqa\b|test|automation|uat|regression|salesforce|api|agile|scrum|defect/.test(
-          normalized,
-        )
+        jobSkills.some((skill) => normalized.includes(skill.toLowerCase()))
       );
     });
     const ratio = jobSkills.length ? matched.length / jobSkills.length : 0.4;
