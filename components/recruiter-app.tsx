@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
   Bell,
@@ -150,12 +150,16 @@ const nav: Array<{
 
 export function RecruiterApp({ initialView }: { initialView: View }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedJobId = searchParams.get('jobId') ?? '';
+  const requestedMinScore = Number(searchParams.get('minScore') ?? 0);
   const [view, setView] = useState<View>(initialView);
   const [selected, setSelected] = useState<Candidate | null>(null);
   const [showJobForm, setShowJobForm] = useState(false);
   const [jobList, setJobList] = useState<Job[]>([]);
   const [candidateList, setCandidateList] = useState<Candidate[]>([]);
-  const [activeJobId, setActiveJobId] = useState('');
+  const [activeJobId, setActiveJobId] = useState(requestedJobId);
+  const [rankingMinScore, setRankingMinScore] = useState(requestedMinScore);
   const [dataLoading, setDataLoading] = useState(true);
   const [notice, setNotice] = useState('');
   const [user, setUser] = useState<User | null>(null);
@@ -216,8 +220,22 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
   }, [user, refreshData]);
 
   function navigate(item: (typeof nav)[number]) {
+    if (item.view === 'talent' || item.view === 'candidates') {
+      setRankingMinScore(0);
+    }
     setView(item.view);
     router.push(item.href);
+  }
+
+  function reviewJobRanking(jobId: string, strongOnly: boolean) {
+    const minimumScore = strongOnly ? 80 : 0;
+    setActiveJobId(jobId);
+    setRankingMinScore(minimumScore);
+    setView('candidates');
+    router.push(
+      `/candidates?jobId=${encodeURIComponent(jobId)}&minScore=${minimumScore}`,
+    );
+    void refreshCandidates(jobId);
   }
 
   if (authLoading || !user)
@@ -327,9 +345,8 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
         {view === 'jobs' && (
           <Jobs
             jobs={jobList}
-            candidates={candidateList}
             onCreate={() => setShowJobForm(true)}
-            onCandidate={setSelected}
+            onReviewRanking={reviewJobRanking}
           />
         )}
         {view === 'upload' && (
@@ -344,9 +361,12 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
         )}
         {(view === 'talent' || view === 'candidates') && (
           <TalentPool
+            key={`${view}-${activeJobId}-${rankingMinScore}`}
             candidates={candidateList}
             onCandidate={setSelected}
             title={view === 'candidates' ? 'Candidates' : 'Talent pool'}
+            activeJob={jobList.find((job) => job.id === activeJobId)}
+            initialMinScore={rankingMinScore}
           />
         )}
         {view === 'reports' && (
@@ -583,7 +603,8 @@ function CandidateTable({
             <th>Candidate</th>
             <th>AI match</th>
             <th>Relevant exp.</th>
-            <th>Matched evidence</th>
+            <th>Best-fit roles</th>
+            <th>Strongest skills</th>
             <th>Missing / unclear</th>
             <th>Status</th>
           </tr>
@@ -641,11 +662,29 @@ function CandidateTable({
               </td>
               <td>{candidate.relevantExperience || 0} yrs</td>
               <td>
-                <div className="skill-list">
-                  {candidate.matched.slice(0, 3).map((skill) => (
+                <div className="role-fit-list">
+                  {candidate.bestFit.slice(0, 2).map((role) => (
+                    <span key={role.title} title={role.reason}>
+                      <b>{role.title}</b>
+                      <small>{role.confidence}% evidence fit</small>
+                    </span>
+                  ))}
+                  {!candidate.bestFit.length && (
+                    <span>
+                      <b>Review role evidence</b>
+                      <small>Not inferred from title alone</small>
+                    </span>
+                  )}
+                </div>
+              </td>
+              <td>
+                <div className="skill-list strongest-skills">
+                  {getStrongestSkills(candidate).map((skill) => (
                     <span key={skill}>{skill}</span>
                   ))}
-                  {!candidate.matched.length && <span>Review resume</span>}
+                  {!getStrongestSkills(candidate).length && (
+                    <span>Review resume evidence</span>
+                  )}
                 </div>
               </td>
               <td>
@@ -671,16 +710,33 @@ function CandidateTable({
   );
 }
 
+function getStrongestSkills(candidate: Candidate) {
+  const resumeEvidence = [
+    ...candidate.evidence,
+    ...candidate.strengths,
+    ...candidate.resumes.map((resume) => resume.text),
+  ]
+    .join(' ')
+    .toLowerCase();
+  const seen = new Set<string>();
+  return [...candidate.matched, ...candidate.skills, ...candidate.tools]
+    .filter((skill) => {
+      const normalized = skill.trim().toLowerCase();
+      if (!normalized || seen.has(normalized)) return false;
+      seen.add(normalized);
+      return candidate.matched.includes(skill) || resumeEvidence.includes(normalized);
+    })
+    .slice(0, 4);
+}
+
 function Jobs({
   jobs,
-  candidates,
   onCreate,
-  onCandidate,
+  onReviewRanking,
 }: {
   jobs: Job[];
-  candidates: Candidate[];
   onCreate: () => void;
-  onCandidate: (candidate: Candidate) => void;
+  onReviewRanking: (jobId: string, strongOnly: boolean) => void;
 }) {
   return (
     <div className="content">
@@ -729,17 +785,23 @@ function Jobs({
               <span>
                 <b>{job.applicants}</b> applicants
               </span>
-              <span>
+              <button
+                type="button"
+                className="job-stat-button"
+                disabled={!job.strongMatches}
+                onClick={() => onReviewRanking(job.id, true)}
+                aria-label={`View ${job.strongMatches} strong matches for ${job.title}`}
+              >
                 <b>{job.strongMatches}</b> strong matches
-              </span>
+              </button>
             </div>
             <div className="job-card-footer">
               <small>
                 Updated {new Date(job.updatedAt).toLocaleDateString()}
               </small>
               <button
-                disabled={!candidates.length}
-                onClick={() => candidates[0] && onCandidate(candidates[0])}
+                disabled={!job.applicants}
+                onClick={() => onReviewRanking(job.id, false)}
               >
                 Review ranking
               </button>
@@ -1148,14 +1210,18 @@ function TalentPool({
   candidates,
   onCandidate,
   title,
+  activeJob,
+  initialMinScore = 0,
 }: {
   candidates: Candidate[];
   onCandidate: (candidate: Candidate) => void;
   title: string;
+  activeJob?: Job;
+  initialMinScore?: number;
 }) {
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
-  const [minScore, setMinScore] = useState(0);
+  const [minScore, setMinScore] = useState(initialMinScore);
   const [sort, setSort] = useState<'score' | 'experience' | 'date' | 'name'>(
     'score',
   );
@@ -1189,9 +1255,17 @@ function TalentPool({
   return (
     <div className="content">
       <PageHeading
-        eyebrow="Reusable candidate database"
-        title={title}
-        copy={`${candidates.length} permanent candidate profile${candidates.length === 1 ? '' : 's'}, searchable across skills, evidence, roles and application history.`}
+        eyebrow={activeJob ? 'Job-specific AI ranking' : 'Reusable candidate database'}
+        title={
+          activeJob
+            ? `${initialMinScore >= 80 ? 'Strong matches' : 'AI ranking'} for ${activeJob.title}`
+            : title
+        }
+        copy={
+          activeJob
+            ? `${candidates.length} candidate${candidates.length === 1 ? '' : 's'} scored against the responsibilities, required skills, and experience defined for ${activeJob.client || 'this job'}.`
+            : `${candidates.length} permanent candidate profile${candidates.length === 1 ? '' : 's'}, searchable across skills, evidence, roles and application history.`
+        }
       />
       <section className="talent-search">
         <div>
@@ -1259,12 +1333,16 @@ function TalentPool({
             <h2>
               {query
                 ? `${filtered.length} relevant candidates`
-                : 'Recently updated candidates'}
+                : activeJob
+                  ? `AI-ranked candidates for ${activeJob.title}`
+                  : 'Recently updated candidates'}
             </h2>
             <p>
               {query
                 ? 'Semantic and structured profile matches, ordered by relevance'
-                : 'Your full saved talent pool remains available for every future job.'}
+                : activeJob
+                  ? 'Ordered by job-specific evidence. Open any candidate for the full score breakdown.'
+                  : 'Your full saved talent pool remains available for every future job.'}
             </p>
           </div>
           <span className="live-result-count">
