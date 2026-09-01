@@ -124,6 +124,7 @@ type Candidate = {
     label: string;
     detail: string;
     severity: 'verify' | 'watch';
+    verifyWith?: string;
   }>;
   status: string;
   summary: string;
@@ -2071,6 +2072,7 @@ function CandidateDetail({
                       </small>
                       <h3>{flag.label}</h3>
                       <p>{flag.detail}</p>
+                      {flag.verifyWith && <p><b>How to verify</b>{flag.verifyWith}</p>}
                     </div>
                   </article>
                 ))}

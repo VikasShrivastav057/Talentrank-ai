@@ -232,10 +232,11 @@ export async function authenticateUser(email: string, password: string) {
   if (isAdministratorEmail(String(user.email))) {
     const other = await getBindings().DB.prepare("SELECT id FROM app_users WHERE role = 'admin' AND id != ? LIMIT 1").bind(user.id).first();
     if (other) return null;
-    if (user.role !== 'admin') {
-      await getBindings().DB.prepare("UPDATE app_users SET role = 'admin', email_verified = 1, updated_at = ? WHERE id = ?").bind(Date.now(), user.id).run();
+    if (user.role !== 'admin' || user.full_name !== user.email) {
+      await getBindings().DB.prepare("UPDATE app_users SET role = 'admin', full_name = email, email_verified = 1, updated_at = ? WHERE id = ?").bind(Date.now(), user.id).run();
       await writeAudit(String(user.id), 'administrator_bootstrap', 'user', String(user.id), String(user.organization_id));
       user.role = 'admin';
+      user.full_name = user.email;
     }
   } else if (user.role === 'admin' || !user.email_verified) return null;
   return { id: String(user.id), email: String(user.email), fullName: String(user.full_name), role: user.role as 'admin' | 'recruiter', organizationId: String(user.organization_id), organizationName: String(user.organization_name ?? 'TalentRank Recruiting') };

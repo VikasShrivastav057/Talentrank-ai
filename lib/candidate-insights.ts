@@ -27,6 +27,7 @@ export type ResumeRedFlag = {
   label: string;
   detail: string;
   severity: 'verify' | 'watch';
+  verifyWith: string;
 };
 
 const testingTitle = /\b(?:qa|quality assurance|quality engineer|test(?:er| engineer| analyst| lead| manager)|sdet)\b/i;
@@ -164,6 +165,35 @@ export function buildCandidateInsights(
       answerGuide:
         'Accept a specific, evidence-backed example or an honest gap with a realistic learning plan. Vague familiarity without direct actions should not count as demonstrated experience.',
     },
+    {
+      focus: 'Depth and recency',
+      question: `For ${strongest[0] ?? 'your primary skill'}, when did you last use it hands-on, how often did you use it, and what was the scale of the work?`,
+      answerGuide:
+        'Listen for a recent date, duration, frequency, environment, scale, exact actions, and artifacts. General knowledge or team-level descriptions do not prove current hands-on depth.',
+    },
+    {
+      focus: 'Problem diagnosis',
+      question:
+        alignment.family === 'testing'
+          ? 'Describe a high-impact defect that was difficult to reproduce. How did you isolate the cause, document evidence, and verify the fix?'
+          : 'Describe a production issue that was difficult to diagnose. How did you isolate the cause, choose a fix, and confirm it was resolved?',
+      answerGuide:
+        'A strong answer follows a clear diagnostic sequence, names the candidate’s tools and decisions, distinguishes symptoms from root cause, and explains verification and prevention.',
+    },
+    {
+      focus: 'Judgment under pressure',
+      question:
+        'Tell me about a time you disagreed with a release or delivery decision. What evidence did you present, what trade-off was made, and what happened?',
+      answerGuide:
+        'Look for professional challenge, evidence-based judgment, risk communication, collaboration, and an outcome. Avoid answers that assign blame without describing the candidate’s action.',
+    },
+    {
+      focus: 'Resume consistency',
+      question:
+        'Choose the strongest achievement on your resume. Who can verify it, what artifact or metric supports it, and what portion did you personally deliver?',
+      answerGuide:
+        'Expect a consistent account of personal ownership, a credible verifier or artifact, baseline and outcome metrics, and details that match the resume timeline.',
+    },
   ];
 
   const redFlags: ResumeRedFlag[] = [];
@@ -173,6 +203,7 @@ export function buildCandidateInsights(
       severity: 'verify',
       label: 'Broad keyword list, limited proof',
       detail: `${totalClaims} skills are listed but only ${candidate.evidence.length} responsibility-level evidence items were extracted. Ask for recent hands-on examples.`,
+      verifyWith: 'Select three claimed skills at random and ask for the last project, exact task, artifact produced, and a technical follow-up for each.',
     });
   if (candidate.matched.length >= 5 && candidate.evidenceScore < 6)
     redFlags.push({
@@ -180,6 +211,7 @@ export function buildCandidateInsights(
       label: 'Match driven by keywords',
       detail:
         'Several JD terms match, but the evidence-quality score is low. Verify ownership, recency, and depth for the strongest claims.',
+      verifyWith: 'Ask the candidate to explain one matched skill without relying on definitions: problem, action, decision, evidence, and measurable result.',
     });
   if (
     alignment.family === 'testing' &&
@@ -191,6 +223,7 @@ export function buildCandidateInsights(
       label: 'Hybrid development and testing profile',
       detail:
         'Confirm that testing was a primary responsibility, not only developer unit testing or occasional release support.',
+      verifyWith: 'Ask for the percentage of time spent testing versus development, owned test deliverables, defect examples, and release-signoff responsibility.',
     });
   if (!/(?:\d+%|\b\d+\s+(?:defects|test cases|releases|projects|users|hours|days)\b)/i.test(candidate.resumeText))
     redFlags.push({
@@ -198,12 +231,29 @@ export function buildCandidateInsights(
       label: 'Few measurable outcomes',
       detail:
         'The resume contains limited quantified delivery evidence. Ask for scale, defect impact, coverage, cycle-time, or release outcomes.',
+      verifyWith: 'Request the baseline, measurement method, candidate contribution, and final result for the strongest stated achievement.',
     });
   if (missing.length)
     redFlags.push({
       severity: 'verify',
       label: 'JD-critical evidence is missing',
       detail: `No clear resume evidence was found for ${missing.join(' and ')}. Do not treat these as demonstrated skills without screening proof.`,
+      verifyWith: `Ask for a recent hands-on example involving ${missing.join(' and ')}. Record it as a gap if the answer is conceptual or indirect.`,
+    });
+  const dateRanges = candidate.resumeText.match(/\b(?:19|20)\d{2}\s*(?:-|–|to)\s*(?:(?:19|20)\d{2}|present|current)\b/gi) ?? [];
+  if (candidate.relevantExperience >= 8 && dateRanges.length < 2)
+    redFlags.push({
+      severity: 'verify',
+      label: 'Career timeline needs validation',
+      detail: 'The stated experience level is senior, but the extracted resume has limited clear employment date ranges.',
+      verifyWith: 'Confirm month-and-year dates for each recent role, overlapping engagements, employment type, and any unexplained gaps.',
+    });
+  if (/\bexpert\b|\bmaster(?:y)?\b|\bextensive experience\b/gi.test(candidate.resumeText) && candidate.evidenceScore < 7)
+    redFlags.push({
+      severity: 'verify',
+      label: 'Strong proficiency language needs proof',
+      detail: 'The resume uses high-confidence proficiency language without equally strong extracted delivery evidence.',
+      verifyWith: 'Use a scenario question with constraints and trade-offs, then ask for a real project where the same judgment was applied.',
     });
   if (!redFlags.length)
     redFlags.push({
@@ -211,7 +261,8 @@ export function buildCandidateInsights(
       label: 'No major structural flag detected',
       detail:
         'Still verify the candidate’s personal ownership, recency, and depth during screening; resume analysis is not identity or background verification.',
+      verifyWith: 'Confirm the latest role, strongest achievement, employment dates, and two core skill claims with project-level follow-up questions.',
     });
 
-  return { alignment, questions, redFlags: redFlags.slice(0, 4) };
+  return { alignment, questions: questions.slice(0, 8), redFlags: redFlags.slice(0, 6) };
 }
