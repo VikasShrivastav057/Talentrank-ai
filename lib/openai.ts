@@ -423,7 +423,7 @@ export async function scoreCandidateForJob(
       normalizeScore({
         ...result,
         model_used:
-          'gpt-5.4-mini:pdf-text-v4-calibrated-role-gated',
+          'gpt-5.4-mini:pdf-text-v5-jd-specific',
       } as CandidateScore),
       candidate,
       jobDescription,
@@ -515,7 +515,7 @@ export async function scoreCandidateForJob(
       recommendation:
         'Recruiter review required. Confirm the highlighted evidence in the original resume before deciding next steps.',
       model_used:
-        'deterministic-fallback-v6:pdf-text-v4-calibrated-role-gated',
+        'deterministic-fallback-v7:pdf-text-v5-jd-specific',
     });
     return calibrateCandidateScore(score, candidate, jobDescription);
   }
@@ -572,7 +572,7 @@ export function calibrateCandidateScore(
     return {
       ...disciplined,
       model_used:
-        'evidence-calibrated:pdf-text-v4-calibrated-role-gated',
+        'evidence-calibrated:pdf-text-v5-jd-specific',
     };
   const scale = ceiling / Math.max(1, disciplined.overall_score);
   return normalizeScore({
@@ -584,7 +584,7 @@ export function calibrateCandidateScore(
     evidence_score: Math.floor(disciplined.evidence_score * scale),
     recommendation:
       'Evidence-calibrated score. Verify the highlighted responsibilities and missing requirements during screening before deciding next steps.',
-    model_used: 'evidence-calibrated:pdf-text-v4-calibrated-role-gated',
+    model_used: 'evidence-calibrated:pdf-text-v5-jd-specific',
   });
 }
 

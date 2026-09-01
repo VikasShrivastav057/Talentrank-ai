@@ -95,7 +95,7 @@ export async function GET(request: Request) {
           !score ||
           Boolean(repairedProfile) ||
           !textValue(score.model_used).includes(
-            'pdf-text-v4-calibrated-role-gated',
+            'pdf-text-v5-jd-specific',
           );
         if (needsUpdatedScore && selectedJob) {
           try {
@@ -115,10 +115,10 @@ export async function GET(request: Request) {
             if (
               repairedProfile &&
               !generated.model_used?.includes(
-                'pdf-text-v4-calibrated-role-gated',
+                'pdf-text-v5-jd-specific',
               )
             )
-              generated.model_used = `${generated.model_used ?? 'evidence-scorer'}:pdf-text-v4-calibrated-role-gated`;
+              generated.model_used = `${generated.model_used ?? 'evidence-scorer'}:pdf-text-v5-jd-specific`;
             await saveGeneratedScore(
               DB,
               textValue(row.id),
@@ -274,7 +274,7 @@ function shouldRepairProfile(
     /pdf|wordprocessingml|docx/i.test(
       `${textValue(resume?.content_type)} ${textValue(resume?.original_filename)}`,
     ) &&
-    (!/pdf-text-v[234]/.test(textValue(score?.model_used)) ||
+    (!/pdf-text-v[2345]/.test(textValue(score?.model_used)) ||
       resumeText.length < 200 ||
       skills.length === 0 ||
       /^(professional|career) summary$/i.test(textValue(row.full_name)) ||
