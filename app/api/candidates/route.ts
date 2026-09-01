@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { scoreCandidateForJob } from '@/lib/openai';
+import { analyzeResume, scoreCandidateForJob } from '@/lib/openai';
 import { createId, ensureCoreTables, getBindings } from '@/lib/server';
 import {
   safeJson,
@@ -17,7 +17,7 @@ export async function GET(request: Request) {
     );
   try {
     await ensureCoreTables();
-    const { DB } = getBindings();
+    const { DB, FILES } = getBindings();
     const jobId = new URL(request.url).searchParams.get('jobId');
     const rows = await DB.prepare(
       'SELECT * FROM candidates WHERE organization_id = ? ORDER BY updated_at DESC',
@@ -34,10 +34,14 @@ export async function GET(request: Request) {
     const candidates = await Promise.all(
       rows.results.map(async (row) => {
         const resumes = await DB.prepare(
-          'SELECT id, original_filename, content_type, uploaded_at, resume_text FROM candidate_resumes WHERE candidate_id = ? ORDER BY uploaded_at DESC',
+          'SELECT id, original_filename, storage_path, content_type, uploaded_at, resume_text FROM candidate_resumes WHERE candidate_id = ? ORDER BY uploaded_at DESC',
         )
           .bind(row.id)
           .all<Record<string, unknown>>();
+        const latestResume = resumes.results[0];
+        const repairedProfile = shouldRepairProfile(row, latestResume)
+          ? await repairStoredProfile(DB, FILES, row, latestResume)
+          : null;
         let score = jobId
           ? await DB.prepare(
               'SELECT * FROM candidate_job_scores WHERE candidate_id = ? AND job_id = ? LIMIT 1',
@@ -49,17 +53,21 @@ export async function GET(request: Request) {
             )
               .bind(row.id)
               .first<Record<string, unknown>>();
-        if (!score && selectedJob) {
+        const needsUpdatedScore =
+          !score ||
+          Boolean(repairedProfile) ||
+          score.model_used === 'deterministic-fallback';
+        if (needsUpdatedScore && selectedJob) {
           try {
             const generated = await scoreCandidateForJob(
-              profileFromRow(row, resumes.results[0]),
+              repairedProfile ?? profileFromRow(row, latestResume),
               selectedJob.jd_text,
             );
             await saveGeneratedScore(
               DB,
               textValue(row.id),
               selectedJob.id,
-              resumes.results[0]?.id ? textValue(resumes.results[0].id) : null,
+              latestResume?.id ? textValue(latestResume.id) : null,
               generated,
             );
             score = scoreRecord(generated);
@@ -164,10 +172,124 @@ export async function GET(request: Request) {
   }
 }
 
+function shouldRepairProfile(
+  row: Record<string, unknown>,
+  resume?: Record<string, unknown>,
+) {
+  const resumeText = textValue(resume?.resume_text).trim();
+  const skills = safeJson<string[]>(row.skills_json, []);
+  return (
+    Boolean(resume?.storage_path) &&
+    /pdf/i.test(textValue(resume?.content_type)) &&
+    (resumeText.length < 200 ||
+      skills.length === 0 ||
+      textValue(row.current_title) === 'Candidate profile')
+  );
+}
+
+async function repairStoredProfile(
+  DB: ReturnType<typeof getBindings>['DB'],
+  FILES: ReturnType<typeof getBindings>['FILES'],
+  row: Record<string, unknown>,
+  resume?: Record<string, unknown>,
+) {
+  if (!resume) return null;
+  try {
+    const stored = await FILES.get(textValue(resume.storage_path));
+    if (!stored) return null;
+    const file = new File(
+      [await stored.arrayBuffer()],
+      textValue(resume.original_filename, 'resume.pdf'),
+      { type: textValue(resume.content_type, 'application/pdf') },
+    );
+    const profile = await analyzeResume(file);
+    if ((profile.resume_text?.trim().length ?? 0) < 200) return null;
+    const now = Date.now();
+    await DB.prepare(
+      'UPDATE candidates SET full_name = ?, email = COALESCE(?, email), phone = COALESCE(?, phone), location = COALESCE(?, location), linkedin_url = COALESCE(?, linkedin_url), current_title = ?, current_company = COALESCE(?, current_company), total_experience = ?, relevant_experience = ?, skills_json = ?, tools_json = ?, certifications_json = ?, domains_json = ?, education_json = ?, projects_json = ?, previous_companies_json = ?, ai_summary = ?, updated_at = ? WHERE id = ?',
+    )
+      .bind(
+        profile.full_name,
+        profile.email,
+        profile.phone,
+        profile.location,
+        profile.linkedin_url ?? null,
+        profile.current_title,
+        profile.current_company,
+        profile.total_experience,
+        profile.relevant_experience,
+        JSON.stringify(profile.skills),
+        JSON.stringify(profile.tools),
+        JSON.stringify(profile.certifications),
+        JSON.stringify(profile.domains),
+        JSON.stringify(profile.education ?? []),
+        JSON.stringify(profile.projects ?? []),
+        JSON.stringify(profile.previous_companies ?? []),
+        profile.summary,
+        now,
+        row.id,
+      )
+      .run();
+    await DB.prepare(
+      'UPDATE candidate_resumes SET resume_text = ? WHERE id = ?',
+    )
+      .bind(profile.resume_text ?? '', resume.id)
+      .run();
+    await DB.prepare(
+      'DELETE FROM candidate_best_fit_titles WHERE candidate_id = ?',
+    )
+      .bind(row.id)
+      .run();
+    for (const [index, title] of profile.best_fit_titles.slice(0, 5).entries())
+      await DB.prepare(
+        'INSERT INTO candidate_best_fit_titles (id, candidate_id, job_title, confidence, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+        .bind(
+          createId('fit'),
+          row.id,
+          title,
+          Math.max(60, 94 - index * 7),
+          `Supported by the refreshed resume text, demonstrated skills, and role history.`,
+          now,
+        )
+        .run();
+    Object.assign(row, {
+      full_name: profile.full_name,
+      email: profile.email,
+      phone: profile.phone,
+      location: profile.location,
+      linkedin_url: profile.linkedin_url,
+      current_title: profile.current_title,
+      current_company: profile.current_company,
+      total_experience: profile.total_experience,
+      relevant_experience: profile.relevant_experience,
+      skills_json: JSON.stringify(profile.skills),
+      tools_json: JSON.stringify(profile.tools),
+      certifications_json: JSON.stringify(profile.certifications),
+      domains_json: JSON.stringify(profile.domains),
+      education_json: JSON.stringify(profile.education ?? []),
+      projects_json: JSON.stringify(profile.projects ?? []),
+      previous_companies_json: JSON.stringify(profile.previous_companies ?? []),
+      ai_summary: profile.summary,
+      updated_at: now,
+    });
+    resume.resume_text = profile.resume_text ?? '';
+    return profile;
+  } catch {
+    return null;
+  }
+}
+
 function profileFromRow(
   row: Record<string, unknown>,
   resume?: Record<string, unknown>,
 ): CandidateProfile {
+  const resumeText = textValue(resume?.resume_text);
+  const evidence = resumeText
+    .split(/[.\n•]/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 35 && item.length < 320)
+    .slice(0, 20);
   return {
     full_name: textValue(row.full_name, 'Candidate'),
     email: row.email ? textValue(row.email) : null,
@@ -189,8 +311,8 @@ function profileFromRow(
     previous_companies: safeJson(row.previous_companies_json, []),
     summary: textValue(row.ai_summary),
     best_fit_titles: [],
-    evidence: [],
-    resume_text: textValue(resume?.resume_text),
+    evidence,
+    resume_text: resumeText,
   };
 }
 

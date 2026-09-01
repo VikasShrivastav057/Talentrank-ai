@@ -1,4 +1,5 @@
 import { getBindings } from './server';
+import { extractText } from 'unpdf';
 import {
   normalizeScore,
   type CandidateProfile,
@@ -117,10 +118,17 @@ export async function analyzeJobDescription(jd: string) {
   }
 }
 
-function localResumeText(file: File, bytes: Uint8Array) {
+async function localResumeText(file: File, bytes: Uint8Array) {
   if (file.type === 'text/plain' || /\.(txt|doc)$/i.test(file.name))
     return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   if (/\.pdf$/i.test(file.name)) {
+    try {
+      const extracted = await extractText(bytes, { mergePages: true });
+      if (extracted.text.trim().length > 80)
+        return extracted.text.replace(/[ \t]+/g, ' ').slice(0, 100_000);
+    } catch {
+      // Some damaged PDFs can still expose a basic literal text layer.
+    }
     const raw = new TextDecoder('latin1').decode(bytes);
     return [...raw.matchAll(/\((?:[^()\\]|\\[()nrtbf\\]){3,}\)/g)]
       .map((match) =>
@@ -163,11 +171,23 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
     'Selenium',
     'Cypress',
     'Playwright',
+    'WebdriverIO',
+    'Cucumber',
+    'Tosca',
+    'Appium',
     'Postman',
+    'REST APIs',
+    'SOAP',
     'SOQL',
     'API Testing',
     'Migration Testing',
+    'Regression Testing',
+    'Exploratory Testing',
+    'UAT',
     'JIRA',
+    'Azure DevOps',
+    'BrowserStack',
+    'Data Loader',
     'SQL',
     'Java',
     'JavaScript',
@@ -196,8 +216,34 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
     .slice(0, 8);
   const title =
     readable.match(
-      /\b(?:Senior |Lead |Principal )?(?:Salesforce |QA |Software |Test |API |Automation )+(?:Engineer|Analyst|Tester|Lead|Manager|Architect)\b/i,
+      /\b(?:Senior |Lead |Principal |Semi-Senior )?(?:Salesforce |Quality |QA |Software |Test |API |Automation )*(?:Engineer|Analyst|Tester|Lead|Manager|Architect)\b/i,
     )?.[0] ?? 'Candidate profile';
+  const certifications = [
+    'Salesforce Administrator',
+    'Salesforce Associate',
+    'AWS Cloud Practitioner',
+    'ISTQB Certified Tester',
+  ].filter((certification) =>
+    readable.toLowerCase().includes(certification.toLowerCase()),
+  );
+  const roleText = `${title} ${readable}`.toLowerCase();
+  const bestFitTitles = [
+    skills.includes('Salesforce') &&
+    /quality|qa|test|selenium|playwright|regression/.test(roleText)
+      ? 'Senior Salesforce QA Engineer'
+      : null,
+    /selenium|playwright|webdriverio|cypress|cucumber|tosca/.test(roleText)
+      ? 'QA Automation Engineer'
+      : null,
+    /postman|rest api|soap|api testing/.test(roleText)
+      ? 'API Test Engineer'
+      : null,
+    /lead|mentor|guiding|managed|supervis/.test(roleText)
+      ? 'Quality Engineering Lead'
+      : null,
+    skills.includes('Salesforce') ? 'Salesforce Test Engineer' : null,
+    title === 'Candidate profile' ? 'Quality Assurance Engineer' : title,
+  ].filter((role): role is string => Boolean(role));
   return {
     full_name: detectedName || baseName || 'Candidate pending review',
     email,
@@ -220,7 +266,7 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
         'SOQL',
       ].includes(skill),
     ),
-    certifications: [],
+    certifications,
     domains: [],
     education: [],
     projects: evidence.slice(0, 3),
@@ -228,9 +274,7 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
     summary: readable
       ? `Profile extracted from ${file.name}. Confirm the highlighted evidence against the original resume.`
       : `The original ${file.name} is stored securely, but readable text could not be extracted locally. Retry AI analysis or review the original file.`,
-    best_fit_titles: skills.includes('Salesforce')
-      ? ['Salesforce QA Engineer', 'Salesforce Tester']
-      : [title === 'Candidate profile' ? 'QA Engineer' : title],
+    best_fit_titles: [...new Set(bestFitTitles)].slice(0, 5),
     evidence,
     resume_text: readable,
     analysis_mode: 'local',
@@ -239,7 +283,7 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
 
 export async function analyzeResume(file: File): Promise<CandidateProfile> {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const readable = localResumeText(file, bytes);
+  const readable = await localResumeText(file, bytes);
   let binary = '';
   for (let index = 0; index < bytes.length; index += 0x8000)
     binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
@@ -387,6 +431,9 @@ export async function scoreCandidateForJob(
   } catch {
     const profile = candidate as {
       skills?: string[];
+      tools?: string[];
+      certifications?: string[];
+      projects?: string[];
       evidence?: string[];
       total_experience?: number;
     };
@@ -417,33 +464,75 @@ export async function scoreCandidateForJob(
       'React',
       'Node.js',
     ].filter((skill) => jd.includes(skill.toLowerCase()));
-    const evidence = (profile.evidence ?? []).filter((item) =>
-      matched.some((skill) => item.toLowerCase().includes(skill.toLowerCase())),
-    );
+    const evidence = [
+      ...(profile.evidence ?? []),
+      ...(profile.projects ?? []),
+    ].filter((item, index, items) => items.indexOf(item) === index);
+    const relevantEvidence = evidence.filter((item) => {
+      const normalized = item.toLowerCase();
+      return (
+        matched.some((skill) => normalized.includes(skill.toLowerCase())) ||
+        /quality|\bqa\b|test|automation|uat|regression|salesforce|api|agile|scrum|defect/.test(
+          normalized,
+        )
+      );
+    });
     const ratio = jobSkills.length ? matched.length / jobSkills.length : 0.4;
+    const numberWords: Record<string, number> = {
+      one: 1,
+      two: 2,
+      three: 3,
+      four: 4,
+      five: 5,
+      six: 6,
+      seven: 7,
+      eight: 8,
+      nine: 9,
+      ten: 10,
+    };
+    const requirementMatch = jobDescription.match(
+      /(?:([0-9]+)|\b(one|two|three|four|five|six|seven|eight|nine|ten)\b)\+?\s*(?:years|yrs)/i,
+    );
+    const requiredExperience = requirementMatch
+      ? Number(
+          requirementMatch[1] ??
+            numberWords[requirementMatch[2]?.toLowerCase()],
+        )
+      : 5;
+    const candidateExperience = Number(profile.total_experience) || 0;
     const experience = Math.min(
       25,
-      Math.round(Math.min(10, Number(profile.total_experience) || 0) * 2.5),
+      Math.round(
+        25 * Math.min(1, candidateExperience / Math.max(1, requiredExperience)),
+      ),
     );
+    const supportingBreadth = new Set([
+      ...(profile.tools ?? []),
+      ...(profile.certifications ?? []),
+      ...(profile.skills ?? []).filter((skill) => !matched.includes(skill)),
+    ]).size;
     const score = normalizeScore({
       overall_score: 0,
       must_have_score: Math.round(35 * ratio),
       experience_score: experience,
-      project_score: Math.min(20, evidence.length * 4),
-      preferred_score: Math.min(10, Math.round(matched.length * 1.5)),
-      evidence_score: Math.min(10, 2 + evidence.length * 2),
+      project_score: Math.min(20, relevantEvidence.length * 3),
+      preferred_score: Math.min(
+        10,
+        Math.round(matched.length + supportingBreadth * 0.35),
+      ),
+      evidence_score: Math.min(10, 2 + relevantEvidence.length),
       matched_skills: matched,
       missing_skills: jobSkills.filter((skill) => !matched.includes(skill)),
-      strengths: evidence.length
-        ? evidence
+      strengths: relevantEvidence.length
+        ? relevantEvidence.slice(0, 8)
         : matched.map((skill) => `Resume includes ${skill}.`),
       gaps: jobSkills
         .filter((skill) => !matched.includes(skill))
         .map((skill) => `No clear ${skill} evidence was found.`),
-      resume_evidence: evidence,
+      resume_evidence: relevantEvidence.slice(0, 10),
       recommendation:
         'Recruiter review required. Confirm the highlighted evidence in the original resume before deciding next steps.',
-      model_used: 'deterministic-fallback',
+      model_used: 'deterministic-fallback-v2',
     });
     return score;
   }
