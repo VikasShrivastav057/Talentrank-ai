@@ -1,7 +1,12 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { ensureCoreTables, getBindings } from '@/lib/server';
-import { safeJson } from '@/lib/recruiting';
+import { scoreCandidateForJob } from '@/lib/openai';
+import { createId, ensureCoreTables, getBindings } from '@/lib/server';
+import {
+  safeJson,
+  type CandidateProfile,
+  type CandidateScore,
+} from '@/lib/recruiting';
 
 export async function GET(request: Request) {
   const user = await getSessionUser(request);
@@ -19,9 +24,21 @@ export async function GET(request: Request) {
     )
       .bind(user.organization_id)
       .all<Record<string, unknown>>();
+    const selectedJob = jobId
+      ? await DB.prepare(
+          'SELECT id, jd_text FROM jobs WHERE id = ? AND organization_id = ? LIMIT 1',
+        )
+          .bind(jobId, user.organization_id)
+          .first<{ id: string; jd_text: string }>()
+      : null;
     const candidates = await Promise.all(
       rows.results.map(async (row) => {
-        const score = jobId
+        const resumes = await DB.prepare(
+          'SELECT id, original_filename, content_type, uploaded_at, resume_text FROM candidate_resumes WHERE candidate_id = ? ORDER BY uploaded_at DESC',
+        )
+          .bind(row.id)
+          .all<Record<string, unknown>>();
+        let score = jobId
           ? await DB.prepare(
               'SELECT * FROM candidate_job_scores WHERE candidate_id = ? AND job_id = ? LIMIT 1',
             )
@@ -32,11 +49,24 @@ export async function GET(request: Request) {
             )
               .bind(row.id)
               .first<Record<string, unknown>>();
-        const resumes = await DB.prepare(
-          'SELECT id, original_filename, content_type, uploaded_at, resume_text FROM candidate_resumes WHERE candidate_id = ? ORDER BY uploaded_at DESC',
-        )
-          .bind(row.id)
-          .all<Record<string, unknown>>();
+        if (!score && selectedJob) {
+          try {
+            const generated = await scoreCandidateForJob(
+              profileFromRow(row, resumes.results[0]),
+              selectedJob.jd_text,
+            );
+            await saveGeneratedScore(
+              DB,
+              textValue(row.id),
+              selectedJob.id,
+              resumes.results[0]?.id ? textValue(resumes.results[0].id) : null,
+              generated,
+            );
+            score = scoreRecord(generated);
+          } catch {
+            // Keep the profile visible even if one candidate cannot be scored.
+          }
+        }
         const applications = await DB.prepare(
           'SELECT applications.application_date, applications.status, jobs.id AS job_id, jobs.title, candidate_job_scores.overall_score FROM applications JOIN jobs ON jobs.id = applications.job_id LEFT JOIN candidate_job_scores ON candidate_job_scores.candidate_id = applications.candidate_id AND candidate_job_scores.job_id = applications.job_id WHERE applications.candidate_id = ? ORDER BY applications.application_date DESC',
         )
@@ -132,4 +162,105 @@ export async function GET(request: Request) {
       { status: 500 },
     );
   }
+}
+
+function profileFromRow(
+  row: Record<string, unknown>,
+  resume?: Record<string, unknown>,
+): CandidateProfile {
+  return {
+    full_name: textValue(row.full_name, 'Candidate'),
+    email: row.email ? textValue(row.email) : null,
+    phone: row.phone ? textValue(row.phone) : null,
+    location: row.location ? textValue(row.location) : null,
+    linkedin_url: row.linkedin_url ? textValue(row.linkedin_url) : null,
+    current_title: textValue(row.current_title, 'Candidate'),
+    current_company: row.current_company
+      ? textValue(row.current_company)
+      : null,
+    total_experience: Number(row.total_experience ?? 0),
+    relevant_experience: Number(row.relevant_experience ?? 0),
+    skills: safeJson(row.skills_json, []),
+    tools: safeJson(row.tools_json, []),
+    certifications: safeJson(row.certifications_json, []),
+    domains: safeJson(row.domains_json, []),
+    education: safeJson(row.education_json, []),
+    projects: safeJson(row.projects_json, []),
+    previous_companies: safeJson(row.previous_companies_json, []),
+    summary: textValue(row.ai_summary),
+    best_fit_titles: [],
+    evidence: [],
+    resume_text: textValue(resume?.resume_text),
+  };
+}
+
+function textValue(value: unknown, fallback = '') {
+  return typeof value === 'string' || typeof value === 'number'
+    ? `${value}`
+    : fallback;
+}
+
+function scoreRecord(score: CandidateScore): Record<string, unknown> {
+  return {
+    overall_score: score.overall_score,
+    must_have_score: score.must_have_score,
+    experience_score: score.experience_score,
+    project_score: score.project_score,
+    preferred_score: score.preferred_score,
+    evidence_score: score.evidence_score,
+    matched_skills_json: JSON.stringify(score.matched_skills),
+    missing_skills_json: JSON.stringify(score.missing_skills),
+    strengths_json: JSON.stringify(score.strengths),
+    gaps_json: JSON.stringify(score.gaps),
+    recommendation: score.recommendation,
+    resume_evidence_json: JSON.stringify(score.resume_evidence),
+    model_used: score.model_used ?? 'deterministic-fallback',
+  };
+}
+
+async function saveGeneratedScore(
+  DB: ReturnType<typeof getBindings>['DB'],
+  candidateId: string,
+  jobId: string,
+  resumeId: string | null,
+  score: CandidateScore,
+) {
+  const now = Date.now();
+  if (resumeId)
+    await DB.prepare(
+      'INSERT INTO applications (id, candidate_id, job_id, resume_id, application_date, source, status) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id, job_id) DO UPDATE SET resume_id = excluded.resume_id, application_date = excluded.application_date',
+    )
+      .bind(
+        createId('application'),
+        candidateId,
+        jobId,
+        resumeId,
+        now,
+        'Talent pool scoring backfill',
+        'AI Reviewed',
+      )
+      .run();
+  await DB.prepare(
+    'INSERT INTO candidate_job_scores (id, candidate_id, job_id, overall_score, must_have_score, experience_score, project_score, preferred_score, evidence_score, matched_skills_json, missing_skills_json, strengths_json, gaps_json, recommendation, resume_evidence_json, model_used, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id, job_id) DO UPDATE SET overall_score = excluded.overall_score, must_have_score = excluded.must_have_score, experience_score = excluded.experience_score, project_score = excluded.project_score, preferred_score = excluded.preferred_score, evidence_score = excluded.evidence_score, matched_skills_json = excluded.matched_skills_json, missing_skills_json = excluded.missing_skills_json, strengths_json = excluded.strengths_json, gaps_json = excluded.gaps_json, recommendation = excluded.recommendation, resume_evidence_json = excluded.resume_evidence_json, model_used = excluded.model_used, scored_at = excluded.scored_at',
+  )
+    .bind(
+      createId('score'),
+      candidateId,
+      jobId,
+      score.overall_score,
+      score.must_have_score,
+      score.experience_score,
+      score.project_score,
+      score.preferred_score,
+      score.evidence_score,
+      JSON.stringify(score.matched_skills),
+      JSON.stringify(score.missing_skills),
+      JSON.stringify(score.strengths),
+      JSON.stringify(score.gaps),
+      score.recommendation,
+      JSON.stringify(score.resume_evidence),
+      score.model_used ?? 'deterministic-fallback',
+      now,
+    )
+    .run();
 }
