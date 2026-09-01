@@ -1,5 +1,6 @@
 import { getBindings } from './server';
 import { extractText } from 'unpdf';
+import { extractDocxText } from './docx';
 import {
   normalizeScore,
   type CandidateProfile,
@@ -122,6 +123,18 @@ export async function analyzeJobDescription(jd: string) {
 async function localResumeText(file: File, bytes: Uint8Array) {
   if (file.type === 'text/plain' || /\.(txt|doc)$/i.test(file.name))
     return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  if (
+    /wordprocessingml/i.test(file.type) ||
+    /\.docx$/i.test(file.name)
+  ) {
+    try {
+      const extracted = extractDocxText(bytes);
+      if (extracted.length > 80) return extracted.slice(0, 100_000);
+    } catch {
+      // Keep the original file available when a damaged Word archive fails.
+    }
+    return '';
+  }
   if (/\.pdf$/i.test(file.name)) {
     try {
       const extracted = await extractText(bytes, { mergePages: true });
@@ -432,10 +445,11 @@ export async function scoreCandidateForJob(
         },
       ],
     );
-    return applyRoleDiscipline(
+    return calibrateCandidateScore(
       normalizeScore({
         ...result,
-        model_used: 'gpt-5.4-mini:pdf-text-v3-role-gated',
+        model_used:
+          'gpt-5.4-mini:pdf-text-v4-calibrated-role-gated',
       } as CandidateScore),
       candidate,
       jobDescription,
@@ -534,7 +548,9 @@ export async function scoreCandidateForJob(
         10,
         Math.round(matched.length + supportingBreadth * 0.35),
       ),
-      evidence_score: Math.min(10, 2 + relevantEvidence.length),
+      evidence_score: relevantEvidence.length
+        ? Math.min(10, 2 + relevantEvidence.length)
+        : 0,
       matched_skills: matched,
       missing_skills: jobSkills.filter((skill) => !matched.includes(skill)),
       strengths: relevantEvidence.length
@@ -546,10 +562,78 @@ export async function scoreCandidateForJob(
       resume_evidence: relevantEvidence.slice(0, 10),
       recommendation:
         'Recruiter review required. Confirm the highlighted evidence in the original resume before deciding next steps.',
-      model_used: 'deterministic-fallback-v5:pdf-text-v3-role-gated',
+      model_used:
+        'deterministic-fallback-v6:pdf-text-v4-calibrated-role-gated',
     });
-    return applyRoleDiscipline(score, candidate, jobDescription);
+    return calibrateCandidateScore(score, candidate, jobDescription);
   }
+}
+
+export function calibrateCandidateScore(
+  score: CandidateScore,
+  candidate: unknown,
+  jobDescription: string,
+) {
+  const disciplined = applyRoleDiscipline(score, candidate, jobDescription);
+  const profile = candidate as {
+    current_title?: string;
+    resume_text?: string;
+    skills?: string[];
+    relevant_experience?: number;
+    total_experience?: number;
+  };
+  const alignment = evaluateRoleAlignment(jobDescription, {
+    title: profile.current_title ?? 'Candidate',
+    resumeText: profile.resume_text ?? '',
+    skills: profile.skills ?? [],
+  });
+  const requiredExperience = Number(
+    jobDescription.match(/(\d+)\+?\s*(?:years|yrs)/i)?.[1] ?? 0,
+  );
+  const candidateExperience = Number(
+    profile.relevant_experience ?? profile.total_experience ?? 0,
+  );
+  const experienceRatio = requiredExperience
+    ? Math.min(1, candidateExperience / requiredExperience)
+    : candidateExperience
+      ? 1
+      : 0.5;
+  const distinctEvidence = new Set(
+    disciplined.resume_evidence
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean),
+  ).size;
+  const ceiling = Math.min(
+    98,
+    Math.round(
+      54 +
+        Math.min(18, disciplined.matched_skills.length * 3) +
+        Math.min(12, distinctEvidence * 1.5) +
+        experienceRatio * 10 +
+        Math.max(0, 4 - disciplined.missing_skills.length * 2) -
+        (alignment.family === 'other'
+          ? 0
+          : Math.max(0, (100 - alignment.score) * 0.35)),
+    ),
+  );
+  if (disciplined.overall_score <= ceiling)
+    return {
+      ...disciplined,
+      model_used:
+        'evidence-calibrated:pdf-text-v4-calibrated-role-gated',
+    };
+  const scale = ceiling / Math.max(1, disciplined.overall_score);
+  return normalizeScore({
+    ...disciplined,
+    must_have_score: Math.floor(disciplined.must_have_score * scale),
+    experience_score: Math.floor(disciplined.experience_score * scale),
+    project_score: Math.floor(disciplined.project_score * scale),
+    preferred_score: Math.floor(disciplined.preferred_score * scale),
+    evidence_score: Math.floor(disciplined.evidence_score * scale),
+    recommendation:
+      'Evidence-calibrated score. Verify the highlighted responsibilities and missing requirements during screening before deciding next steps.',
+    model_used: 'evidence-calibrated:pdf-text-v4-calibrated-role-gated',
+  });
 }
 
 function applyRoleDiscipline(

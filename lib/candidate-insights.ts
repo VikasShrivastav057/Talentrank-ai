@@ -56,6 +56,14 @@ export function evaluateRoleAlignment(
   candidate: Pick<CandidateInsightInput, 'title' | 'resumeText' | 'skills'>,
 ): RoleAlignment {
   const family = jobFamily(jobDescription);
+  if (candidate.resumeText.trim().length < 200)
+    return {
+      eligible: true,
+      score: 0,
+      family,
+      reason:
+        'Resume text extraction is incomplete. Keep this profile visible for repair or manual review, but do not shortlist it.',
+    };
   const testEvidence = evidenceCount(candidate.resumeText, testingResponsibility);
   const devEvidence = evidenceCount(candidate.resumeText, developmentResponsibility);
   const hasTestingTitle = testingTitle.test(candidate.title);
@@ -65,9 +73,12 @@ export function evaluateRoleAlignment(
     const eligible =
       (hasTestingTitle && testEvidence >= 2) ||
       (testEvidence >= 4 && testEvidence >= Math.ceil(devEvidence * 0.6));
+    const developmentPenalty =
+      devEvidence >= 4 ? Math.min(18, 6 + devEvidence) : 0;
     const score = Math.min(
       100,
-      (hasTestingTitle ? 38 : 0) + Math.min(50, testEvidence * 9) -
+      (hasTestingTitle ? 52 : 0) + Math.min(48, testEvidence * 8) -
+        developmentPenalty -
         (hasDevelopmentTitle && testEvidence < devEvidence ? 18 : 0),
     );
     return {

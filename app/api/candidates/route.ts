@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { analyzeResume, scoreCandidateForJob } from '@/lib/openai';
+import {
+  analyzeResume,
+  calibrateCandidateScore,
+  scoreCandidateForJob,
+} from '@/lib/openai';
 import { buildCandidateInsights } from '@/lib/candidate-insights';
 import { createId, ensureCoreTables, getBindings } from '@/lib/server';
 import {
@@ -34,7 +38,7 @@ export async function GET(request: Request) {
       : null;
     const candidates = await mapWithConcurrency(
       rows.results,
-      3,
+      8,
       async (row) => {
         const resumes = await DB.prepare(
           'SELECT id, original_filename, storage_path, content_type, uploaded_at, resume_text FROM candidate_resumes WHERE candidate_id = ? ORDER BY uploaded_at DESC',
@@ -59,18 +63,31 @@ export async function GET(request: Request) {
         const needsUpdatedScore =
           !score ||
           Boolean(repairedProfile) ||
-          !textValue(score.model_used).includes('pdf-text-v3-role-gated');
+          !textValue(score.model_used).includes(
+            'pdf-text-v4-calibrated-role-gated',
+          );
         if (needsUpdatedScore && selectedJob) {
           try {
-            const generated = await scoreCandidateForJob(
-              repairedProfile ?? profileFromRow(row, latestResume),
-              selectedJob.jd_text,
-            );
+            const scoringProfile =
+              repairedProfile ?? profileFromRow(row, latestResume);
+            const generated =
+              score && !repairedProfile
+                ? calibrateCandidateScore(
+                    candidateScoreFromRecord(score),
+                    scoringProfile,
+                    selectedJob.jd_text,
+                  )
+                : await scoreCandidateForJob(
+                    scoringProfile,
+                    selectedJob.jd_text,
+                  );
             if (
               repairedProfile &&
-              !generated.model_used?.includes('pdf-text-v3-role-gated')
+              !generated.model_used?.includes(
+                'pdf-text-v4-calibrated-role-gated',
+              )
             )
-              generated.model_used = `${generated.model_used ?? 'evidence-scorer'}:pdf-text-v3-role-gated`;
+              generated.model_used = `${generated.model_used ?? 'evidence-scorer'}:pdf-text-v4-calibrated-role-gated`;
             await saveGeneratedScore(
               DB,
               textValue(row.id),
@@ -222,8 +239,10 @@ function shouldRepairProfile(
   const skills = safeJson<string[]>(row.skills_json, []);
   return (
     Boolean(resume?.storage_path) &&
-    /pdf/i.test(textValue(resume?.content_type)) &&
-    (!/pdf-text-v[23]/.test(textValue(score?.model_used)) ||
+    /pdf|wordprocessingml|docx/i.test(
+      `${textValue(resume?.content_type)} ${textValue(resume?.original_filename)}`,
+    ) &&
+    (!/pdf-text-v[234]/.test(textValue(score?.model_used)) ||
       resumeText.length < 200 ||
       skills.length === 0 ||
       /^(professional|career) summary$/i.test(textValue(row.full_name)) ||
@@ -394,6 +413,26 @@ function recommendationForScore(score: number) {
   if (score >= 70)
     return 'Possible fit with relevant evidence. Confirm the missing or unclear requirements before advancing.';
   return 'Recruiter review required. Confirm the highlighted evidence in the original resume before deciding next steps.';
+}
+
+function candidateScoreFromRecord(
+  score: Record<string, unknown>,
+): CandidateScore {
+  return {
+    overall_score: Number(score.overall_score ?? 0),
+    must_have_score: Number(score.must_have_score ?? 0),
+    experience_score: Number(score.experience_score ?? 0),
+    project_score: Number(score.project_score ?? 0),
+    preferred_score: Number(score.preferred_score ?? 0),
+    evidence_score: Number(score.evidence_score ?? 0),
+    matched_skills: safeJson(score.matched_skills_json, []),
+    missing_skills: safeJson(score.missing_skills_json, []),
+    strengths: safeJson(score.strengths_json, []),
+    gaps: safeJson(score.gaps_json, []),
+    recommendation: textValue(score.recommendation),
+    resume_evidence: safeJson(score.resume_evidence_json, []),
+    model_used: textValue(score.model_used),
+  };
 }
 
 function scoreRecord(score: CandidateScore): Record<string, unknown> {
