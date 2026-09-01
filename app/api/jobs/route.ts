@@ -5,7 +5,6 @@ import { evaluateRoleAlignment } from '@/lib/candidate-insights';
 import { safeJson } from '@/lib/recruiting';
 import {
   createId,
-  DEFAULT_ORG_ID,
   ensureCoreTables,
   getBindings,
 } from '@/lib/server';
@@ -157,7 +156,7 @@ export async function POST(request: Request) {
       )
       .bind(
         id,
-        DEFAULT_ORG_ID,
+        (await getSessionUser(request))!.organization_id,
         input.title || String(analysis.job_title),
         input.client,
         input.location,

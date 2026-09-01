@@ -27,7 +27,7 @@ export function LoginForm() {
     setBusy(true);
     setError('');
     const form = new FormData(event.currentTarget);
-    const payload = Object.fromEntries(form);
+    const payload = { ...Object.fromEntries(form), remember: form.get('remember') === 'true' };
     try {
       const response = await fetch(
         `/api/auth/${mode === 'login' ? 'login' : 'register'}`,
@@ -99,8 +99,8 @@ export function LoginForm() {
           <h2>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h2>
           <p>
             {mode === 'login'
-              ? 'Sign in with the email and password you registered.'
-              : 'Set up your recruiter profile and secure login.'}
+              ? 'Sign in with your verified, invited account.'
+              : 'Initial setup is restricted to the sole administrator.'}
           </p>
           <div className="auth-tabs">
             <button
@@ -121,7 +121,7 @@ export function LoginForm() {
                 setError('');
               }}
             >
-              Create account
+              Administrator setup
             </button>
           </div>
           {mode === 'register' && (
@@ -151,6 +151,18 @@ export function LoginForm() {
               />
             </div>
           </label>
+          {mode === 'register' && (
+            <label>
+              Confirm password
+              <div><ShieldCheck size={16} /><input type={visible ? 'text' : 'password'} name="passwordConfirm" required minLength={10} autoComplete="new-password" placeholder="Enter the same password again" /></div>
+            </label>
+          )}
+          {mode === 'login' && (
+            <div className="login-options">
+              <label><input type="checkbox" name="remember" value="true" /> Remember me</label>
+              <button type="button" onClick={() => setError('Password recovery requires the secure email provider to be configured. Contact your administrator.')}>Forgot password?</button>
+            </div>
+          )}
           <label>
             Password
             <div>
@@ -184,11 +196,10 @@ export function LoginForm() {
               ? 'Please wait…'
               : mode === 'login'
                 ? 'Sign in to TalentRank AI'
-                : 'Create account and continue'}
+                : 'Set up administrator account'}
           </button>
           <p className="login-privacy">
-            <ShieldCheck size={14} /> Passwords are salted, hashed, and never
-            stored as readable text.
+            <ShieldCheck size={14} /> Login activity is recorded for account security. Passwords are never stored as readable text.
           </p>
         </form>
       </section>

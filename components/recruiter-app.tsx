@@ -330,6 +330,11 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
               <span>{item.label}</span>
             </button>
           ))}
+          {user.role === 'admin' && (
+            <button className="nav-item" onClick={() => router.push('/admin')}>
+              <ShieldCheck size={18} /><span>Administration</span>
+            </button>
+          )}
         </nav>
         <div className="sidebar-bottom">
           <button
