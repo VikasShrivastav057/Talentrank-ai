@@ -39,9 +39,6 @@ export async function GET(request: Request) {
           .bind(row.id)
           .all<Record<string, unknown>>();
         const latestResume = resumes.results[0];
-        const repairedProfile = shouldRepairProfile(row, latestResume)
-          ? await repairStoredProfile(DB, FILES, row, latestResume)
-          : null;
         let score = jobId
           ? await DB.prepare(
               'SELECT * FROM candidate_job_scores WHERE candidate_id = ? AND job_id = ? LIMIT 1',
@@ -53,6 +50,9 @@ export async function GET(request: Request) {
             )
               .bind(row.id)
               .first<Record<string, unknown>>();
+        const repairedProfile = shouldRepairProfile(row, latestResume, score)
+          ? await repairStoredProfile(DB, FILES, row, latestResume)
+          : null;
         const needsUpdatedScore =
           !score ||
           Boolean(repairedProfile) ||
@@ -63,6 +63,11 @@ export async function GET(request: Request) {
               repairedProfile ?? profileFromRow(row, latestResume),
               selectedJob.jd_text,
             );
+            if (
+              repairedProfile &&
+              !generated.model_used?.includes('pdf-text-v2')
+            )
+              generated.model_used = `${generated.model_used ?? 'evidence-scorer'}:pdf-text-v2`;
             await saveGeneratedScore(
               DB,
               textValue(row.id),
@@ -152,13 +157,19 @@ export async function GET(request: Request) {
         };
       }),
     );
-    const strongMatches = candidates.filter(
+    const visibleCandidates = candidates.filter(
+      (candidate) => !/^Job Applicant Report\b/i.test(candidate.name),
+    );
+    const strongMatches = visibleCandidates.filter(
       (candidate) => candidate.score >= 80,
     ).length;
     return NextResponse.json({
       ok: true,
-      candidates,
-      metrics: { totalCandidates: candidates.length, strongMatches },
+      candidates: visibleCandidates,
+      metrics: {
+        totalCandidates: visibleCandidates.length,
+        strongMatches,
+      },
     });
   } catch (error) {
     return NextResponse.json(
@@ -175,14 +186,18 @@ export async function GET(request: Request) {
 function shouldRepairProfile(
   row: Record<string, unknown>,
   resume?: Record<string, unknown>,
+  score?: Record<string, unknown> | null,
 ) {
   const resumeText = textValue(resume?.resume_text).trim();
   const skills = safeJson<string[]>(row.skills_json, []);
   return (
     Boolean(resume?.storage_path) &&
     /pdf/i.test(textValue(resume?.content_type)) &&
-    (resumeText.length < 200 ||
+    (!textValue(score?.model_used).includes('pdf-text-v2') ||
+      resumeText.length < 200 ||
       skills.length === 0 ||
+      /^(professional|career) summary$/i.test(textValue(row.full_name)) ||
+      /^(analyst|engineer|tester)$/i.test(textValue(row.current_title)) ||
       textValue(row.current_title) === 'Candidate profile')
   );
 }

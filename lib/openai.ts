@@ -160,8 +160,10 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
       .map((line) => line.trim())
       .find(
         (line) =>
-          /^[A-Za-z][A-Za-z.'-]+(?:\s+[A-Za-z][A-Za-z.'-]+){1,3}$/.test(line) &&
-          !/engineer|analyst|manager|tester|lead|resume|curriculum/i.test(line),
+          /^[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){1,4}$/.test(line) &&
+          !/engineer|analyst|manager|tester|lead|resume|curriculum|professional summary|career summary|qualifications|experience|skills/i.test(
+            line,
+          ),
       );
   const skills = [
     'Salesforce',
@@ -209,6 +211,11 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
     50,
     Number(readable.match(/(\d+(?:\.\d+)?)\+?\s*(?:years|yrs)/i)?.[1] ?? 0),
   );
+  const explicitlyRelevantExperience = Number(
+    readable.match(
+      /(?:includes?\s+)?(\d+(?:\.\d+)?)\+?\s*years?\s+of\s+(?:hands-on\s+)?Salesforce/i,
+    )?.[1] ?? experience,
+  );
   const evidence = readable
     .split(/[.\n•]/)
     .map((item) => item.trim())
@@ -216,7 +223,7 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
     .slice(0, 8);
   const title =
     readable.match(
-      /\b(?:Senior |Lead |Principal |Semi-Senior )?(?:Salesforce |Quality |QA |Software |Test |API |Automation )*(?:Engineer|Analyst|Tester|Lead|Manager|Architect)\b/i,
+      /\b(?:Senior |Lead |Principal |Semi-Senior )?(?:Salesforce )?(?:Quality Assurance|Software Quality|Quality|QA|Test Automation|Automation|API|Test)(?: Engineer| Analyst| Tester| Lead| Manager| Architect)\b/i,
     )?.[0] ?? 'Candidate profile';
   const certifications = [
     'Salesforce Administrator',
@@ -253,7 +260,7 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
     current_title: title,
     current_company: null,
     total_experience: experience,
-    relevant_experience: experience,
+    relevant_experience: Math.min(experience, explicitlyRelevantExperience),
     skills,
     tools: skills.filter((skill) =>
       [
@@ -426,7 +433,7 @@ export async function scoreCandidateForJob(
     );
     return normalizeScore({
       ...result,
-      model_used: 'gpt-5.4-mini',
+      model_used: 'gpt-5.4-mini:pdf-text-v2',
     } as CandidateScore);
   } catch {
     const profile = candidate as {
@@ -436,6 +443,7 @@ export async function scoreCandidateForJob(
       projects?: string[];
       evidence?: string[];
       total_experience?: number;
+      relevant_experience?: number;
     };
     const jd = jobDescription.toLowerCase();
     const matched = (profile.skills ?? []).filter((skill) =>
@@ -499,7 +507,8 @@ export async function scoreCandidateForJob(
             numberWords[requirementMatch[2]?.toLowerCase()],
         )
       : 5;
-    const candidateExperience = Number(profile.total_experience) || 0;
+    const candidateExperience =
+      Number(profile.relevant_experience ?? profile.total_experience) || 0;
     const experience = Math.min(
       25,
       Math.round(
@@ -532,7 +541,7 @@ export async function scoreCandidateForJob(
       resume_evidence: relevantEvidence.slice(0, 10),
       recommendation:
         'Recruiter review required. Confirm the highlighted evidence in the original resume before deciding next steps.',
-      model_used: 'deterministic-fallback-v2',
+      model_used: 'deterministic-fallback-v4:pdf-text-v2',
     });
     return score;
   }
