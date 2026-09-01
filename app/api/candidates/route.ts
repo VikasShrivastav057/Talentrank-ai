@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { analyzeResume, scoreCandidateForJob } from '@/lib/openai';
+import { buildCandidateInsights } from '@/lib/candidate-insights';
 import { createId, ensureCoreTables, getBindings } from '@/lib/server';
 import {
   safeJson,
@@ -26,13 +27,15 @@ export async function GET(request: Request) {
       .all<Record<string, unknown>>();
     const selectedJob = jobId
       ? await DB.prepare(
-          'SELECT id, jd_text FROM jobs WHERE id = ? AND organization_id = ? LIMIT 1',
+          'SELECT id, title, jd_text FROM jobs WHERE id = ? AND organization_id = ? LIMIT 1',
         )
           .bind(jobId, user.organization_id)
-          .first<{ id: string; jd_text: string }>()
+          .first<{ id: string; title: string; jd_text: string }>()
       : null;
-    const candidates = await Promise.all(
-      rows.results.map(async (row) => {
+    const candidates = await mapWithConcurrency(
+      rows.results,
+      3,
+      async (row) => {
         const resumes = await DB.prepare(
           'SELECT id, original_filename, storage_path, content_type, uploaded_at, resume_text FROM candidate_resumes WHERE candidate_id = ? ORDER BY uploaded_at DESC',
         )
@@ -56,7 +59,7 @@ export async function GET(request: Request) {
         const needsUpdatedScore =
           !score ||
           Boolean(repairedProfile) ||
-          score.model_used === 'deterministic-fallback';
+          !textValue(score.model_used).includes('pdf-text-v3-role-gated');
         if (needsUpdatedScore && selectedJob) {
           try {
             const generated = await scoreCandidateForJob(
@@ -65,9 +68,9 @@ export async function GET(request: Request) {
             );
             if (
               repairedProfile &&
-              !generated.model_used?.includes('pdf-text-v2')
+              !generated.model_used?.includes('pdf-text-v3-role-gated')
             )
-              generated.model_used = `${generated.model_used ?? 'evidence-scorer'}:pdf-text-v2`;
+              generated.model_used = `${generated.model_used ?? 'evidence-scorer'}:pdf-text-v3-role-gated`;
             await saveGeneratedScore(
               DB,
               textValue(row.id),
@@ -91,6 +94,26 @@ export async function GET(request: Request) {
           .bind(row.id)
           .all<Record<string, unknown>>();
         const name = String(row.full_name);
+        const title = textValue(row.current_title, 'Candidate');
+        const skills = safeJson<string[]>(row.skills_json, []);
+        const matched = safeJson<string[]>(score?.matched_skills_json, []);
+        const missing = safeJson<string[]>(score?.missing_skills_json, []);
+        const strengths = safeJson<string[]>(score?.strengths_json, []);
+        const evidence = safeJson<string[]>(score?.resume_evidence_json, []);
+        const insights = buildCandidateInsights(
+          selectedJob?.jd_text ?? `${title} role`,
+          {
+            title,
+            resumeText: textValue(latestResume?.resume_text),
+            skills,
+            matched,
+            missing,
+            strengths,
+            evidence,
+            relevantExperience: Number(row.relevant_experience ?? 0),
+            evidenceScore: Number(score?.evidence_score ?? 0),
+          },
+        );
         return {
           id: row.id,
           name,
@@ -100,7 +123,7 @@ export async function GET(request: Request) {
             .join('')
             .slice(0, 2)
             .toUpperCase(),
-          title: row.current_title ?? 'Candidate',
+          title,
           company: row.current_company ?? '',
           location: row.location ?? 'Location not listed',
           email: row.email ?? '',
@@ -110,7 +133,7 @@ export async function GET(request: Request) {
           relevantExperience: Number(row.relevant_experience ?? 0),
           status: row.status,
           summary: row.ai_summary ?? '',
-          skills: safeJson(row.skills_json, []),
+          skills,
           tools: safeJson(row.tools_json, []),
           certifications: safeJson(row.certifications_json, []),
           domains: safeJson(row.domains_json, []),
@@ -127,11 +150,11 @@ export async function GET(request: Request) {
                 evidence: Number(score.evidence_score),
               }
             : null,
-          matched: safeJson(score?.matched_skills_json, []),
-          missing: safeJson(score?.missing_skills_json, []),
-          strengths: safeJson(score?.strengths_json, []),
+          matched,
+          missing,
+          strengths,
           gaps: safeJson(score?.gaps_json, []),
-          evidence: safeJson(score?.resume_evidence_json, []),
+          evidence,
           recommendation: score
             ? recommendationForScore(Number(score.overall_score ?? 0))
             : 'Recruiter review required because no job-specific score is available.',
@@ -155,12 +178,17 @@ export async function GET(request: Request) {
             confidence: Number(fit.confidence),
             reason: fit.reason,
           })),
+          roleAlignment: insights.alignment,
+          screeningQuestions: insights.questions,
+          redFlags: insights.redFlags,
           updatedAt: Number(row.updated_at),
         };
-      }),
+      },
     );
     const visibleCandidates = candidates.filter(
-      (candidate) => !/^Job Applicant Report\b/i.test(candidate.name),
+      (candidate) =>
+        !/^Job Applicant Report\b/i.test(candidate.name) &&
+        (!selectedJob || candidate.roleAlignment.eligible),
     );
     const strongMatches = visibleCandidates.filter(
       (candidate) => candidate.score >= 80,
@@ -195,13 +223,32 @@ function shouldRepairProfile(
   return (
     Boolean(resume?.storage_path) &&
     /pdf/i.test(textValue(resume?.content_type)) &&
-    (!textValue(score?.model_used).includes('pdf-text-v2') ||
+    (!/pdf-text-v[23]/.test(textValue(score?.model_used)) ||
       resumeText.length < 200 ||
       skills.length === 0 ||
       /^(professional|career) summary$/i.test(textValue(row.full_name)) ||
       /^(analyst|engineer|tester)$/i.test(textValue(row.current_title)) ||
       textValue(row.current_title) === 'Candidate profile')
   );
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  mapper: (item: T) => Promise<R>,
+) {
+  const results = Array.from<R>({ length: items.length });
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (nextIndex < items.length) {
+        const currentIndex = nextIndex;
+        nextIndex += 1;
+        results[currentIndex] = await mapper(items[currentIndex]);
+      }
+    }),
+  );
+  return results;
 }
 
 async function repairStoredProfile(

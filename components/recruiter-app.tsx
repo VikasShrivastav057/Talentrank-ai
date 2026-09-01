@@ -41,6 +41,13 @@ type View =
   | 'candidates'
   | 'reports'
   | 'settings';
+type CandidateDetailTab =
+  | 'analysis'
+  | 'screening'
+  | 'red-flags'
+  | 'resume'
+  | 'applications'
+  | 'notes';
 type Job = {
   id: string;
   title: string;
@@ -102,6 +109,22 @@ type Candidate = {
   projects: string[];
   previousCompanies: string[];
   bestFit: Array<{ title: string; confidence: number; reason: string }>;
+  roleAlignment: {
+    eligible: boolean;
+    score: number;
+    family: 'testing' | 'development' | 'other';
+    reason: string;
+  };
+  screeningQuestions: Array<{
+    question: string;
+    answerGuide: string;
+    focus: string;
+  }>;
+  redFlags: Array<{
+    label: string;
+    detail: string;
+    severity: 'verify' | 'watch';
+  }>;
   status: string;
   summary: string;
   evidence: string[];
@@ -155,6 +178,8 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
   const requestedMinScore = Number(searchParams.get('minScore') ?? 0);
   const [view, setView] = useState<View>(initialView);
   const [selected, setSelected] = useState<Candidate | null>(null);
+  const [selectedTab, setSelectedTab] =
+    useState<CandidateDetailTab>('analysis');
   const [showJobForm, setShowJobForm] = useState(false);
   const [jobList, setJobList] = useState<Job[]>([]);
   const [candidateList, setCandidateList] = useState<Candidate[]>([]);
@@ -236,6 +261,14 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
       `/candidates?jobId=${encodeURIComponent(jobId)}&minScore=${minimumScore}`,
     );
     void refreshCandidates(jobId);
+  }
+
+  function openCandidate(
+    candidate: Candidate,
+    tab: CandidateDetailTab = 'analysis',
+  ) {
+    setSelectedTab(tab);
+    setSelected(candidate);
   }
 
   if (authLoading || !user)
@@ -336,7 +369,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
             candidates={candidateList}
             activeJobId={activeJobId}
             setActiveJobId={setActiveJobId}
-            onCandidate={setSelected}
+            onCandidate={openCandidate}
             onUpload={() => navigate(nav[2])}
             onTalent={() => navigate(nav[3])}
             onCandidates={() => navigate(nav[4])}
@@ -363,7 +396,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
           <TalentPool
             key={`${view}-${activeJobId}-${rankingMinScore}`}
             candidates={candidateList}
-            onCandidate={setSelected}
+            onCandidate={openCandidate}
             title={view === 'candidates' ? 'Candidates' : 'Talent pool'}
             activeJob={jobList.find((job) => job.id === activeJobId)}
             initialMinScore={rankingMinScore}
@@ -379,6 +412,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
       {selected && (
         <CandidateDetail
           candidate={selected}
+          initialTab={selectedTab}
           onClose={() => setSelected(null)}
           setNotice={setNotice}
         />
@@ -581,7 +615,7 @@ function CandidateTable({
   onCandidate,
 }: {
   items: Candidate[];
-  onCandidate: (candidate: Candidate) => void;
+  onCandidate: (candidate: Candidate, tab?: CandidateDetailTab) => void;
 }) {
   if (!items.length)
     return (
@@ -605,6 +639,8 @@ function CandidateTable({
             <th>Relevant exp.</th>
             <th>Best-fit roles</th>
             <th>Strongest skills</th>
+            <th>Screening questions</th>
+            <th>Resume red flags</th>
             <th>Missing / unclear</th>
             <th>Status</th>
           </tr>
@@ -686,6 +722,38 @@ function CandidateTable({
                     <span>Review resume evidence</span>
                   )}
                 </div>
+              </td>
+              <td>
+                <button
+                  type="button"
+                  className="insight-button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onCandidate(candidate, 'screening');
+                  }}
+                >
+                  <MessageSquare size={14} />
+                  <span>
+                    <b>{candidate.screeningQuestions.length} questions</b>
+                    <small>With answer guides</small>
+                  </span>
+                </button>
+              </td>
+              <td>
+                <button
+                  type="button"
+                  className="insight-button flag-button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onCandidate(candidate, 'red-flags');
+                  }}
+                >
+                  <AlertTriangle size={14} />
+                  <span>
+                    <b>{candidate.redFlags.length} checks</b>
+                    <small>Verify in screening</small>
+                  </span>
+                </button>
               </td>
               <td>
                 <span className="missing">
@@ -1759,16 +1827,16 @@ function SettingsView({
 
 function CandidateDetail({
   candidate,
+  initialTab,
   onClose,
   setNotice,
 }: {
   candidate: Candidate;
+  initialTab: CandidateDetailTab;
   onClose: () => void;
   setNotice: (notice: string) => void;
 }) {
-  const [tab, setTab] = useState<
-    'analysis' | 'resume' | 'applications' | 'notes'
-  >('analysis');
+  const [tab, setTab] = useState<CandidateDetailTab>(initialTab);
   const [note, setNote] = useState('');
   async function saveNote() {
     if (!note.trim()) return;
@@ -1825,8 +1893,16 @@ function CandidateDetail({
           </button>
         </header>
         <nav className="detail-tabs">
-          {(['analysis', 'resume', 'applications', 'notes'] as const).map(
-            (item) => (
+          {(
+            [
+              'analysis',
+              'screening',
+              'red-flags',
+              'resume',
+              'applications',
+              'notes',
+            ] as const
+          ).map((item) => (
               <button
                 className={tab === item ? 'active' : ''}
                 onClick={() => setTab(item)}
@@ -1834,10 +1910,11 @@ function CandidateDetail({
               >
                 {item === 'analysis'
                   ? 'AI analysis'
+                  : item === 'red-flags'
+                    ? 'Resume red flags'
                   : item[0].toUpperCase() + item.slice(1)}
               </button>
-            ),
-          )}
+            ))}
         </nav>
         <div className="candidate-body">
           {tab === 'analysis' && (
@@ -1869,6 +1946,12 @@ function CandidateDetail({
                   </p>
                 </div>
                 <ScoreBreakdown candidate={candidate} />
+                <div className="analysis-section">
+                  <h3>Primary-role alignment</h3>
+                  <p className="recommendation-copy">
+                    {candidate.roleAlignment.reason}
+                  </p>
+                </div>
                 <AnalysisList
                   title="Matched requirements"
                   tone="match"
@@ -1908,6 +1991,60 @@ function CandidateDetail({
                 </div>
               </div>
             </>
+          )}
+          {tab === 'screening' && (
+            <div className="single-pane screening-pane">
+              <p className="eyebrow">Structured recruiter screen</p>
+              <h2>Questions and answer guides</h2>
+              <p className="muted-copy">
+                Use these prompts to verify the resume’s strongest claims and
+                JD gaps. The answer guides describe evidence to listen for;
+                they are not answers supplied by the candidate.
+              </p>
+              <div className="screening-list">
+                {candidate.screeningQuestions.map((item, index) => (
+                  <article key={`${item.focus}-${index}`}>
+                    <span>{index + 1}</span>
+                    <div>
+                      <small>{item.focus}</small>
+                      <h3>{item.question}</h3>
+                      <p>
+                        <b>Strong answer should include</b>
+                        {item.answerGuide}
+                      </p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
+          {tab === 'red-flags' && (
+            <div className="single-pane red-flag-pane">
+              <p className="eyebrow">Resume verification</p>
+              <h2>Claims to verify during screening</h2>
+              <p className="muted-copy">
+                These are evidence gaps or patterns that need validation, not
+                proof of dishonesty and not automatic rejection reasons.
+              </p>
+              <div className="red-flag-list">
+                {candidate.redFlags.map((flag) => (
+                  <article key={flag.label}>
+                    <span className={flag.severity}>
+                      <AlertTriangle size={16} />
+                    </span>
+                    <div>
+                      <small>
+                        {flag.severity === 'verify'
+                          ? 'Verification required'
+                          : 'Review point'}
+                      </small>
+                      <h3>{flag.label}</h3>
+                      <p>{flag.detail}</p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
           )}
           {tab === 'resume' && (
             <div className="single-pane">

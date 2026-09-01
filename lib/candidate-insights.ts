@@ -1,0 +1,206 @@
+type CandidateInsightInput = {
+  title: string;
+  resumeText: string;
+  skills: string[];
+  matched: string[];
+  missing: string[];
+  strengths: string[];
+  evidence: string[];
+  relevantExperience: number;
+  evidenceScore: number;
+};
+
+export type RoleAlignment = {
+  eligible: boolean;
+  score: number;
+  family: 'testing' | 'development' | 'other';
+  reason: string;
+};
+
+export type ScreeningQuestion = {
+  question: string;
+  answerGuide: string;
+  focus: string;
+};
+
+export type ResumeRedFlag = {
+  label: string;
+  detail: string;
+  severity: 'verify' | 'watch';
+};
+
+const testingTitle = /\b(?:qa|quality assurance|quality engineer|test(?:er| engineer| analyst| lead| manager)|sdet)\b/i;
+const developmentTitle = /\b(?:software|application|salesforce|web|full[ -]?stack|front[ -]?end|back[ -]?end) developer\b|\bsoftware engineer\b/i;
+const testingResponsibility = /\b(?:test plan|test strateg|test case|test script|regression|functional test|integration test|system test|uat|user acceptance|defect|bug triage|quality assurance|automation framework|automated test|selenium|cypress|playwright|postman|api test|migration validat|data reconciliation|release validat)\b/i;
+const developmentResponsibility = /\b(?:(?:developed|designed|implemented|built|coded|programmed|deployed)\s+(?:an?\s+)?(?:application|feature|service|microservice|api|user interface|component|module|platform|website|backend|frontend|apex|lwc)|application architecture|microservice|frontend|backend|full[ -]?stack|apex class|lightning web component|lwc)\b/i;
+
+function evidenceCount(text: string, pattern: RegExp) {
+  return text
+    .split(/[.\n•]/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 24 && pattern.test(item)).length;
+}
+
+function jobFamily(jobDescription: string): RoleAlignment['family'] {
+  const testing = evidenceCount(jobDescription, testingResponsibility) +
+    (testingTitle.test(jobDescription) ? 4 : 0);
+  const development = evidenceCount(jobDescription, developmentResponsibility) +
+    (developmentTitle.test(jobDescription) ? 4 : 0);
+  if (testing >= Math.max(3, development + 1)) return 'testing';
+  if (development >= Math.max(3, testing + 1)) return 'development';
+  return 'other';
+}
+
+export function evaluateRoleAlignment(
+  jobDescription: string,
+  candidate: Pick<CandidateInsightInput, 'title' | 'resumeText' | 'skills'>,
+): RoleAlignment {
+  const family = jobFamily(jobDescription);
+  const testEvidence = evidenceCount(candidate.resumeText, testingResponsibility);
+  const devEvidence = evidenceCount(candidate.resumeText, developmentResponsibility);
+  const hasTestingTitle = testingTitle.test(candidate.title);
+  const hasDevelopmentTitle = developmentTitle.test(candidate.title);
+
+  if (family === 'testing') {
+    const eligible =
+      (hasTestingTitle && testEvidence >= 2) ||
+      (testEvidence >= 4 && testEvidence >= Math.ceil(devEvidence * 0.6));
+    const score = Math.min(
+      100,
+      (hasTestingTitle ? 38 : 0) + Math.min(50, testEvidence * 9) -
+        (hasDevelopmentTitle && testEvidence < devEvidence ? 18 : 0),
+    );
+    return {
+      eligible,
+      score: Math.max(0, score),
+      family,
+      reason: eligible
+        ? `${testEvidence} testing responsibility signals support a testing-first profile.`
+        : `Testing appears secondary to development or lacks enough responsibility-level evidence (${testEvidence} testing vs ${devEvidence} development signals).`,
+    };
+  }
+
+  if (family === 'development') {
+    const eligible =
+      (hasDevelopmentTitle && devEvidence >= 2) ||
+      (devEvidence >= 4 && devEvidence >= Math.ceil(testEvidence * 0.7));
+    return {
+      eligible,
+      score: Math.min(100, (hasDevelopmentTitle ? 38 : 0) + devEvidence * 9),
+      family,
+      reason: eligible
+        ? `${devEvidence} development responsibility signals support the JD.`
+        : 'The resume does not show development as a primary responsibility.',
+    };
+  }
+
+  const jdTerms = new Set(
+    jobDescription
+      .toLowerCase()
+      .split(/[^a-z0-9+#.]+/)
+      .filter((term) => term.length > 3),
+  );
+  const shared = candidate.skills.filter((skill) =>
+    jdTerms.has(skill.toLowerCase()),
+  ).length;
+  return {
+    eligible: true,
+    score: Math.min(100, 55 + shared * 7),
+    family,
+    reason: 'No conflicting primary role family was detected.',
+  };
+}
+
+export function buildCandidateInsights(
+  jobDescription: string,
+  candidate: CandidateInsightInput,
+) {
+  const alignment = evaluateRoleAlignment(jobDescription, candidate);
+  const strongest = candidate.matched.slice(0, 3);
+  const missing = candidate.missing.slice(0, 2);
+  const questions: ScreeningQuestion[] = [
+    {
+      focus: 'Role ownership',
+      question: `Walk me through the most complex ${alignment.family === 'testing' ? 'testing assignment' : 'assignment'} you personally owned. What was your responsibility and what changed because of your work?`,
+      answerGuide:
+        'A strong answer clearly separates the candidate’s work from the team’s work, explains scope, decisions, tools, risks, and gives a measurable result or concrete outcome.',
+    },
+    alignment.family === 'testing'
+      ? {
+          focus: 'Testing depth',
+          question:
+            'How did you turn business requirements into a risk-based test strategy, and how did you decide what to automate versus test manually?',
+          answerGuide:
+            'Look for requirement traceability, risk and priority logic, positive and negative coverage, test data, automation ROI, regression selection, defect handling, and release evidence.',
+        }
+      : {
+          focus: 'Technical depth',
+          question: `Choose ${strongest[0] ?? 'your strongest listed skill'} and explain a production problem you solved with it, including trade-offs.`,
+          answerGuide:
+            'A strong answer includes the actual problem, constraints, the candidate’s design or implementation choices, alternatives considered, and a verifiable outcome.',
+        },
+    {
+      focus: strongest.length ? 'Claim verification' : 'Evidence verification',
+      question: `Your resume highlights ${strongest.join(', ') || 'several capabilities'}. Describe one recent example that proves hands-on depth in these areas.`,
+      answerGuide:
+        'Expect a specific project, recent context, exact hands-on actions, artifacts produced, problems encountered, and enough detail for a follow-up technical question.',
+    },
+    {
+      focus: 'JD gap',
+      question: missing.length
+        ? `The JD requires ${missing.join(' and ')}, but the resume does not show clear evidence. What direct experience do you have with these requirements?`
+        : 'Which part of this JD is least familiar to you, and how would you close that gap before starting?',
+      answerGuide:
+        'Accept a specific, evidence-backed example or an honest gap with a realistic learning plan. Vague familiarity without direct actions should not count as demonstrated experience.',
+    },
+  ];
+
+  const redFlags: ResumeRedFlag[] = [];
+  const totalClaims = new Set([...candidate.skills, ...candidate.matched]).size;
+  if (totalClaims >= 14 && candidate.evidence.length < 5)
+    redFlags.push({
+      severity: 'verify',
+      label: 'Broad keyword list, limited proof',
+      detail: `${totalClaims} skills are listed but only ${candidate.evidence.length} responsibility-level evidence items were extracted. Ask for recent hands-on examples.`,
+    });
+  if (candidate.matched.length >= 5 && candidate.evidenceScore < 6)
+    redFlags.push({
+      severity: 'verify',
+      label: 'Match driven by keywords',
+      detail:
+        'Several JD terms match, but the evidence-quality score is low. Verify ownership, recency, and depth for the strongest claims.',
+    });
+  if (
+    alignment.family === 'testing' &&
+    (developmentTitle.test(candidate.title) ||
+      evidenceCount(candidate.resumeText, developmentResponsibility) >= 4)
+  )
+    redFlags.push({
+      severity: 'watch',
+      label: 'Hybrid development and testing profile',
+      detail:
+        'Confirm that testing was a primary responsibility, not only developer unit testing or occasional release support.',
+    });
+  if (!/(?:\d+%|\b\d+\s+(?:defects|test cases|releases|projects|users|hours|days)\b)/i.test(candidate.resumeText))
+    redFlags.push({
+      severity: 'watch',
+      label: 'Few measurable outcomes',
+      detail:
+        'The resume contains limited quantified delivery evidence. Ask for scale, defect impact, coverage, cycle-time, or release outcomes.',
+    });
+  if (missing.length)
+    redFlags.push({
+      severity: 'verify',
+      label: 'JD-critical evidence is missing',
+      detail: `No clear resume evidence was found for ${missing.join(' and ')}. Do not treat these as demonstrated skills without screening proof.`,
+    });
+  if (!redFlags.length)
+    redFlags.push({
+      severity: 'watch',
+      label: 'No major structural flag detected',
+      detail:
+        'Still verify the candidate’s personal ownership, recency, and depth during screening; resume analysis is not identity or background verification.',
+    });
+
+  return { alignment, questions, redFlags: redFlags.slice(0, 4) };
+}

@@ -5,6 +5,7 @@ import {
   type CandidateProfile,
   type CandidateScore,
 } from './recruiting';
+import { evaluateRoleAlignment } from './candidate-insights';
 
 type JsonSchema = Record<string, unknown>;
 
@@ -420,7 +421,7 @@ export async function scoreCandidateForJob(
         {
           role: 'developer',
           content:
-            'Score this candidate only against this specific job. Reward demonstrated evidence more than listed keywords. Use only job-related evidence. Never infer protected traits, penalize employment gaps, or make a hiring decision. Component scores must sum to the overall score and never exceed their maxima.',
+            'Score this candidate only against this specific job. First verify that the resume shows the JD role family as a primary responsibility. For a testing JD, development work, unit testing, or a few QA keywords do not make a tester; require repeated hands-on test planning, execution, automation, defect, validation, or release-quality evidence. Reward demonstrated responsibility evidence more than listed keywords. Use only job-related evidence. Never infer protected traits, penalize employment gaps, or make a hiring decision. Component scores must sum to the overall score and never exceed their maxima.',
         },
         {
           role: 'user',
@@ -431,10 +432,14 @@ export async function scoreCandidateForJob(
         },
       ],
     );
-    return normalizeScore({
-      ...result,
-      model_used: 'gpt-5.4-mini:pdf-text-v2',
-    } as CandidateScore);
+    return applyRoleDiscipline(
+      normalizeScore({
+        ...result,
+        model_used: 'gpt-5.4-mini:pdf-text-v3-role-gated',
+      } as CandidateScore),
+      candidate,
+      jobDescription,
+    );
   } catch {
     const profile = candidate as {
       skills?: string[];
@@ -541,8 +546,41 @@ export async function scoreCandidateForJob(
       resume_evidence: relevantEvidence.slice(0, 10),
       recommendation:
         'Recruiter review required. Confirm the highlighted evidence in the original resume before deciding next steps.',
-      model_used: 'deterministic-fallback-v4:pdf-text-v2',
+      model_used: 'deterministic-fallback-v5:pdf-text-v3-role-gated',
     });
-    return score;
+    return applyRoleDiscipline(score, candidate, jobDescription);
   }
+}
+
+function applyRoleDiscipline(
+  score: CandidateScore,
+  candidate: unknown,
+  jobDescription: string,
+) {
+  const profile = candidate as {
+    current_title?: string;
+    resume_text?: string;
+    skills?: string[];
+  };
+  const alignment = evaluateRoleAlignment(jobDescription, {
+    title: profile.current_title ?? 'Candidate',
+    resumeText: profile.resume_text ?? '',
+    skills: profile.skills ?? [],
+  });
+  if (alignment.eligible || alignment.family === 'other') return score;
+  const cap = 59;
+  const scale = score.overall_score > cap ? cap / score.overall_score : 1;
+  const disciplined = normalizeScore({
+    ...score,
+    must_have_score: Math.floor(score.must_have_score * scale),
+    experience_score: Math.floor(score.experience_score * scale),
+    project_score: Math.floor(score.project_score * scale),
+    preferred_score: Math.floor(score.preferred_score * scale),
+    evidence_score: Math.floor(score.evidence_score * scale),
+    gaps: [alignment.reason, ...score.gaps],
+    recommendation:
+      'Do not include in the JD shortlist. The resume does not show this role family as a primary responsibility. Recruiter may review it separately for another role.',
+    model_used: `${score.model_used ?? 'evidence-scorer'}:role-gated`,
+  });
+  return disciplined;
 }
