@@ -132,7 +132,9 @@ export async function GET(request: Request) {
           strengths: safeJson(score?.strengths_json, []),
           gaps: safeJson(score?.gaps_json, []),
           evidence: safeJson(score?.resume_evidence_json, []),
-          recommendation: score?.recommendation ?? 'Recruiter review required.',
+          recommendation: score
+            ? recommendationForScore(Number(score.overall_score ?? 0))
+            : 'Recruiter review required because no job-specific score is available.',
           modelUsed: score?.model_used ?? null,
           resumes: resumes.results.map((resume) => ({
             id: resume.id,
@@ -335,6 +337,16 @@ function textValue(value: unknown, fallback = '') {
   return typeof value === 'string' || typeof value === 'number'
     ? `${value}`
     : fallback;
+}
+
+function recommendationForScore(score: number) {
+  if (score >= 90)
+    return 'Strong fit based on the demonstrated resume evidence. Prioritize recruiter review and confirm the highlighted requirements in the original resume.';
+  if (score >= 80)
+    return 'Good fit based on the demonstrated resume evidence. Review the remaining gaps against the original resume and interview requirements.';
+  if (score >= 70)
+    return 'Possible fit with relevant evidence. Confirm the missing or unclear requirements before advancing.';
+  return 'Recruiter review required. Confirm the highlighted evidence in the original resume before deciding next steps.';
 }
 
 function scoreRecord(score: CandidateScore): Record<string, unknown> {
