@@ -27,7 +27,7 @@ export async function ensureCoreTables() {
       "CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, title TEXT NOT NULL, client TEXT, location TEXT, employment_type TEXT, minimum_experience REAL, jd_text TEXT NOT NULL, required_skills_json TEXT NOT NULL DEFAULT '[]', preferred_skills_json TEXT NOT NULL DEFAULT '[]', certifications_json TEXT NOT NULL DEFAULT '[]', domain_experience TEXT, notes TEXT, structured_jd_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'Open', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
     ),
     DB.prepare(
-      "CREATE TABLE IF NOT EXISTS candidates (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, full_name TEXT NOT NULL, email TEXT, phone TEXT, location TEXT, current_title TEXT, current_company TEXT, total_experience REAL, relevant_experience REAL, skills_json TEXT NOT NULL DEFAULT '[]', tools_json TEXT NOT NULL DEFAULT '[]', certifications_json TEXT NOT NULL DEFAULT '[]', domains_json TEXT NOT NULL DEFAULT '[]', ai_summary TEXT, status TEXT NOT NULL DEFAULT 'New', source TEXT NOT NULL DEFAULT 'Manual upload', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS candidates (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, full_name TEXT NOT NULL, email TEXT, phone TEXT, location TEXT, current_title TEXT, current_company TEXT, total_experience REAL, relevant_experience REAL, skills_json TEXT NOT NULL DEFAULT '[]', tools_json TEXT NOT NULL DEFAULT '[]', certifications_json TEXT NOT NULL DEFAULT '[]', domains_json TEXT NOT NULL DEFAULT '[]', ai_summary TEXT, primary_role TEXT, primary_domain TEXT, related_roles_json TEXT NOT NULL DEFAULT '[]', domain_strengths_json TEXT NOT NULL DEFAULT '[]', architecture_level TEXT, classification_version TEXT, status TEXT NOT NULL DEFAULT 'New', source TEXT NOT NULL DEFAULT 'Manual upload', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
     ),
     DB.prepare(
       'CREATE TABLE IF NOT EXISTS candidate_notes (id TEXT PRIMARY KEY, candidate_id TEXT NOT NULL, author_user_id TEXT NOT NULL, note TEXT NOT NULL, created_at INTEGER NOT NULL)',
@@ -74,11 +74,24 @@ export async function ensureCoreTables() {
       }>()
     ).results.map((column) => column.name),
   );
+  const scoreColumns = new Set(
+    (
+      await DB.prepare('PRAGMA table_info(candidate_job_scores)').all<{
+        name: string;
+      }>()
+    ).results.map((column) => column.name),
+  );
   const candidateDefinitions = [
     ['linkedin_url', 'TEXT'],
     ['education_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['projects_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['previous_companies_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['primary_role', 'TEXT'],
+    ['primary_domain', 'TEXT'],
+    ['related_roles_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['domain_strengths_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['architecture_level', 'TEXT'],
+    ['classification_version', 'TEXT'],
   ];
   const processingDefinitions = [
     ['stage', "TEXT NOT NULL DEFAULT 'queued'"],
@@ -106,6 +119,13 @@ export async function ensureCoreTables() {
       ? [
           DB.prepare(
             "ALTER TABLE organization_settings ADD COLUMN intake_settings_json TEXT NOT NULL DEFAULT '{}'",
+          ),
+        ]
+      : []),
+    ...(!scoreColumns.has('domain_match_score')
+      ? [
+          DB.prepare(
+            'ALTER TABLE candidate_job_scores ADD COLUMN domain_match_score INTEGER NOT NULL DEFAULT 0',
           ),
         ]
       : []),

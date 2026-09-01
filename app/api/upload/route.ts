@@ -3,6 +3,11 @@ import { analyzeResume, scoreCandidateForJob } from '@/lib/openai';
 import { createId, ensureCoreTables, getBindings } from '@/lib/server';
 import { getSessionUser } from '@/lib/auth';
 import { recommendationLabel, safeJson } from '@/lib/recruiting';
+import {
+  classifyCareer,
+  classifyJob,
+  domainCompatibility,
+} from '@/lib/career-classifier';
 
 const supported = new Set([
   'application/pdf',
@@ -118,6 +123,10 @@ export async function POST(request: Request) {
       .run();
 
     const profile = await analyzeResume(file);
+    const classification = classifyCareer(
+      profile.resume_text ?? profile.summary,
+      profile.current_title,
+    );
     await DB.prepare(
       'UPDATE resume_processing_jobs SET stage = ?, progress = ?, updated_at = ? WHERE id = ?',
     )
@@ -140,7 +149,7 @@ export async function POST(request: Request) {
 
     if (possibleExisting) {
       await DB.prepare(
-        'UPDATE candidates SET full_name = ?, email = COALESCE(?, email), phone = COALESCE(?, phone), location = COALESCE(?, location), linkedin_url = COALESCE(?, linkedin_url), current_title = ?, current_company = COALESCE(?, current_company), total_experience = ?, relevant_experience = ?, skills_json = ?, tools_json = ?, certifications_json = ?, domains_json = ?, education_json = ?, projects_json = ?, previous_companies_json = ?, ai_summary = ?, status = ?, updated_at = ? WHERE id = ?',
+        'UPDATE candidates SET full_name = ?, email = COALESCE(?, email), phone = COALESCE(?, phone), location = COALESCE(?, location), linkedin_url = COALESCE(?, linkedin_url), current_title = ?, current_company = COALESCE(?, current_company), total_experience = ?, relevant_experience = ?, skills_json = ?, tools_json = ?, certifications_json = ?, domains_json = ?, education_json = ?, projects_json = ?, previous_companies_json = ?, ai_summary = ?, primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, classification_version = ?, status = ?, updated_at = ? WHERE id = ?',
       )
         .bind(
           profile.full_name,
@@ -160,6 +169,12 @@ export async function POST(request: Request) {
           JSON.stringify(profile.projects ?? []),
           JSON.stringify(profile.previous_companies ?? []),
           profile.summary,
+          classification.primaryRole,
+          classification.primaryDomain,
+          JSON.stringify(classification.relatedRoles),
+          JSON.stringify(classification.domainStrengths),
+          classification.architectureLevel,
+          classification.version,
           'AI Reviewed',
           Date.now(),
           candidateId,
@@ -167,7 +182,7 @@ export async function POST(request: Request) {
         .run();
     } else {
       await DB.prepare(
-        'INSERT INTO candidates (id, organization_id, full_name, email, phone, location, linkedin_url, current_title, current_company, total_experience, relevant_experience, skills_json, tools_json, certifications_json, domains_json, education_json, projects_json, previous_companies_json, ai_summary, status, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO candidates (id, organization_id, full_name, email, phone, location, linkedin_url, current_title, current_company, total_experience, relevant_experience, skills_json, tools_json, certifications_json, domains_json, education_json, projects_json, previous_companies_json, ai_summary, primary_role, primary_domain, related_roles_json, domain_strengths_json, architecture_level, classification_version, status, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
         .bind(
           candidateId,
@@ -189,6 +204,12 @@ export async function POST(request: Request) {
           JSON.stringify(profile.projects ?? []),
           JSON.stringify(profile.previous_companies ?? []),
           profile.summary,
+          classification.primaryRole,
+          classification.primaryDomain,
+          JSON.stringify(classification.relatedRoles),
+          JSON.stringify(classification.domainStrengths),
+          classification.architectureLevel,
+          classification.version,
           'AI Reviewed',
           'Authorized resume upload',
           now,
@@ -229,6 +250,10 @@ export async function POST(request: Request) {
         .bind('AI job matching', 75, Date.now(), processingId)
         .run();
       score = await scoreCandidateForJob(profile, job.jd_text);
+      const domainMatchScore = domainCompatibility(
+        classification,
+        classifyJob(job.jd_text),
+      );
       await DB.prepare(
         'INSERT INTO applications (id, candidate_id, job_id, resume_id, application_date, source, status) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id, job_id) DO UPDATE SET resume_id = excluded.resume_id, application_date = excluded.application_date',
       )
@@ -243,7 +268,7 @@ export async function POST(request: Request) {
         )
         .run();
       await DB.prepare(
-        'INSERT INTO candidate_job_scores (id, candidate_id, job_id, overall_score, must_have_score, experience_score, project_score, preferred_score, evidence_score, matched_skills_json, missing_skills_json, strengths_json, gaps_json, recommendation, resume_evidence_json, model_used, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id, job_id) DO UPDATE SET overall_score = excluded.overall_score, must_have_score = excluded.must_have_score, experience_score = excluded.experience_score, project_score = excluded.project_score, preferred_score = excluded.preferred_score, evidence_score = excluded.evidence_score, matched_skills_json = excluded.matched_skills_json, missing_skills_json = excluded.missing_skills_json, strengths_json = excluded.strengths_json, gaps_json = excluded.gaps_json, recommendation = excluded.recommendation, resume_evidence_json = excluded.resume_evidence_json, model_used = excluded.model_used, scored_at = excluded.scored_at',
+        'INSERT INTO candidate_job_scores (id, candidate_id, job_id, overall_score, must_have_score, experience_score, project_score, preferred_score, evidence_score, matched_skills_json, missing_skills_json, strengths_json, gaps_json, recommendation, resume_evidence_json, model_used, domain_match_score, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id, job_id) DO UPDATE SET overall_score = excluded.overall_score, must_have_score = excluded.must_have_score, experience_score = excluded.experience_score, project_score = excluded.project_score, preferred_score = excluded.preferred_score, evidence_score = excluded.evidence_score, matched_skills_json = excluded.matched_skills_json, missing_skills_json = excluded.missing_skills_json, strengths_json = excluded.strengths_json, gaps_json = excluded.gaps_json, recommendation = excluded.recommendation, resume_evidence_json = excluded.resume_evidence_json, model_used = excluded.model_used, domain_match_score = excluded.domain_match_score, scored_at = excluded.scored_at',
       )
         .bind(
           createId('score'),
@@ -262,6 +287,7 @@ export async function POST(request: Request) {
           score.recommendation,
           JSON.stringify(score.resume_evidence),
           score.model_used ?? 'gpt-5.4-mini',
+          domainMatchScore,
           Date.now(),
         )
         .run();
@@ -272,7 +298,10 @@ export async function POST(request: Request) {
     )
       .bind(candidateId)
       .run();
-    for (const [index, title] of profile.best_fit_titles.slice(0, 5).entries())
+    for (const [index, title] of [
+      classification.primaryRole,
+      ...classification.relatedRoles,
+    ].entries())
       await DB.prepare(
         'INSERT INTO candidate_best_fit_titles (id, candidate_id, job_title, confidence, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)',
       )

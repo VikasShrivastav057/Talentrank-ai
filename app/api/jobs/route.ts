@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { analyzeJobDescription } from '@/lib/openai';
-import { evaluateRoleAlignment } from '@/lib/candidate-insights';
-import { safeJson } from '@/lib/recruiting';
 import {
   createId,
   ensureCoreTables,
@@ -67,34 +65,11 @@ export async function GET(request: Request) {
     await seedDefaultJob(user.organization_id);
     const rows = await getBindings()
       .DB.prepare(
-        `SELECT jobs.*, COUNT(DISTINCT candidate_job_scores.candidate_id) AS applicants, SUM(CASE WHEN candidate_job_scores.overall_score >= 80 THEN 1 ELSE 0 END) AS strong_matches FROM jobs LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id LEFT JOIN candidates ON candidates.id = candidate_job_scores.candidate_id AND candidates.organization_id = jobs.organization_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC`,
+        `SELECT jobs.*, COUNT(DISTINCT CASE WHEN candidates.id IS NOT NULL THEN candidate_job_scores.candidate_id END) AS applicants, SUM(CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.overall_score >= 80 AND candidate_job_scores.domain_match_score >= 55 THEN 1 ELSE 0 END) AS strong_matches FROM jobs LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id LEFT JOIN candidates ON candidates.id = candidate_job_scores.candidate_id AND candidates.organization_id = jobs.organization_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC`,
       )
       .bind(user.organization_id)
       .all<Record<string, unknown>>();
-    const jobs = await Promise.all(
-      rows.results.map(async (row) => {
-        const highScorers = await getBindings()
-          .DB.prepare(
-            `SELECT candidates.current_title, candidates.skills_json, candidate_resumes.resume_text
-             FROM candidate_job_scores
-             JOIN candidates ON candidates.id = candidate_job_scores.candidate_id
-             LEFT JOIN candidate_resumes ON candidate_resumes.id = (
-               SELECT id FROM candidate_resumes AS latest_resume
-               WHERE latest_resume.candidate_id = candidates.id
-               ORDER BY latest_resume.uploaded_at DESC LIMIT 1
-             )
-             WHERE candidate_job_scores.job_id = ? AND candidate_job_scores.overall_score >= 80`,
-          )
-          .bind(row.id)
-          .all<Record<string, unknown>>();
-        const strongMatches = highScorers.results.filter((candidate) =>
-          evaluateRoleAlignment(textValue(row.jd_text), {
-            title: textValue(candidate.current_title, 'Candidate'),
-            resumeText: textValue(candidate.resume_text),
-            skills: safeJson<string[]>(candidate.skills_json, []),
-          }).eligible,
-        ).length;
-        return {
+    const jobs = rows.results.map((row) => ({
           id: row.id,
           title: row.title,
           client: row.client ?? '',
@@ -113,12 +88,10 @@ export async function GET(request: Request) {
               : '[]',
           ),
           applicants: Number(row.applicants ?? 0),
-          strongMatches,
+          strongMatches: Number(row.strong_matches ?? 0),
           status: row.status,
           updatedAt: Number(row.updated_at),
-        };
-      }),
-    );
+        }));
     return NextResponse.json({ ok: true, jobs });
   } catch (error) {
     return NextResponse.json(
@@ -129,12 +102,6 @@ export async function GET(request: Request) {
       { status: 500 },
     );
   }
-}
-
-function textValue(value: unknown, fallback = '') {
-  return typeof value === 'string' || typeof value === 'number'
-    ? `${value}`
-    : fallback;
 }
 
 export async function POST(request: Request) {

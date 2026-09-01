@@ -7,6 +7,7 @@ import {
   type CandidateScore,
 } from './recruiting';
 import { evaluateRoleAlignment } from './candidate-insights';
+import { classifyCareer, classifyJob, domainCompatibility } from './career-classifier';
 
 type JsonSchema = Record<string, unknown>;
 
@@ -58,7 +59,7 @@ async function structuredResponse(
 
 export async function analyzeJobDescription(jd: string) {
   try {
-    return await structuredResponse(
+    const result = await structuredResponse(
       'job_analysis',
       {
         type: 'object',
@@ -95,6 +96,11 @@ export async function analyzeJobDescription(jd: string) {
         { role: 'user', content: jd },
       ],
     );
+    const classification = classifyJob(
+      jd,
+      typeof result.job_title === 'string' ? result.job_title : '',
+    );
+    return { ...result, career_classification: classification };
   } catch {
     const skills = JOB_SKILL_CATALOG.filter((skill) =>
       jd.toLowerCase().includes(skill.toLowerCase()),
@@ -122,6 +128,7 @@ export async function analyzeJobDescription(jd: string) {
         .filter((item) => item.length > 25)
         .slice(0, 6),
       important_keywords: skills,
+      career_classification: classifyJob(jd, title),
     };
   }
 }
@@ -221,24 +228,7 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
   ].filter((certification) =>
     readable.toLowerCase().includes(certification.toLowerCase()),
   );
-  const roleText = `${title} ${readable}`.toLowerCase();
-  const bestFitTitles = [
-    skills.includes('Salesforce') &&
-    /quality|qa|test|selenium|playwright|regression/.test(roleText)
-      ? 'Senior Salesforce QA Engineer'
-      : null,
-    /selenium|playwright|webdriverio|cypress|cucumber|tosca/.test(roleText)
-      ? 'QA Automation Engineer'
-      : null,
-    /postman|rest api|soap|api testing/.test(roleText)
-      ? 'API Test Engineer'
-      : null,
-    /lead|mentor|guiding|managed|supervis/.test(roleText)
-      ? 'Quality Engineering Lead'
-      : null,
-    skills.includes('Salesforce') ? 'Salesforce Test Engineer' : null,
-    title === 'Candidate profile' ? null : title,
-  ].filter((role): role is string => Boolean(role));
+  const classification = classifyCareer(readable, title);
   return {
     full_name: detectedName || baseName || 'Candidate pending review',
     email,
@@ -269,7 +259,7 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
     summary: readable
       ? `Profile extracted from ${file.name}. Confirm the highlighted evidence against the original resume.`
       : `The original ${file.name} is stored securely, but readable text could not be extracted locally. Retry AI analysis or review the original file.`,
-    best_fit_titles: [...new Set(bestFitTitles)].slice(0, 5),
+    best_fit_titles: [classification.primaryRole, ...classification.relatedRoles],
     evidence,
     resume_text: readable,
     analysis_mode: 'local',
@@ -341,7 +331,7 @@ export async function analyzeResume(file: File): Promise<CandidateProfile> {
         {
           role: 'developer',
           content:
-            'Extract a reusable candidate profile using only demonstrated resume evidence. Never infer protected traits, penalize gaps, or invent experience. Best-fit titles must be supported by evidence.',
+            'You are an expert US technology recruiter and career classifier. Determine what the candidate actually does from the full resume. Weight responsibility depth, duration, recency, seniority, architecture ownership and career progression above isolated keywords. Distinguish security testing from software QA testing, security controls from quality controls, and regulatory validation from QA validation. Assign only professionally credible best-fit titles supported by substantial career evidence. Never infer protected traits, penalize gaps, or invent experience.',
         },
         {
           role: 'user',
@@ -355,11 +345,16 @@ export async function analyzeResume(file: File): Promise<CandidateProfile> {
         },
       ],
     );
-    return {
+    const profile = {
       ...result,
       resume_text: readable,
       analysis_mode: 'openai',
     } as CandidateProfile;
+    const classification = classifyCareer(readable, profile.current_title);
+    return {
+      ...profile,
+      best_fit_titles: [classification.primaryRole, ...classification.relatedRoles],
+    };
   } catch {
     return fallbackProfile(file, readable);
   }
@@ -408,7 +403,7 @@ export async function scoreCandidateForJob(
         {
           role: 'developer',
           content:
-            'Score this candidate only against this specific job. First verify that the resume shows the JD role family as a primary responsibility. For a testing JD, development work, unit testing, or a few QA keywords do not make a tester; require repeated hands-on test planning, execution, automation, defect, validation, or release-quality evidence. Reward demonstrated responsibility evidence more than listed keywords. Use only job-related evidence. Never infer protected traits, penalize employment gaps, or make a hiring decision. Component scores must sum to the overall score and never exceed their maxima.',
+            'You are an expert US IT recruiter evaluating one candidate against one specific JD. This score belongs only to this candidate-job pair. First verify primary career-domain compatibility, then actual responsibilities, depth, recency, seniority, architecture ownership, technologies, industry and regulatory evidence. Use semantic responsibility evidence rather than exact keywords. Security testing is not software QA. Technology use is not architecture unless the resume shows design, ownership, governance, frameworks, standards or reviews. Every score must be evidence-backed. Never infer protected traits, penalize employment gaps, or make a hiring decision. Component scores must sum to the overall score and never exceed their maxima.',
         },
         {
           role: 'user',
@@ -423,7 +418,7 @@ export async function scoreCandidateForJob(
       normalizeScore({
         ...result,
         model_used:
-          'gpt-5.4-mini:pdf-text-v5-jd-specific',
+          'gpt-5.4-mini:career-domain-v2-jd-specific',
       } as CandidateScore),
       candidate,
       jobDescription,
@@ -515,7 +510,7 @@ export async function scoreCandidateForJob(
       recommendation:
         'Recruiter review required. Confirm the highlighted evidence in the original resume before deciding next steps.',
       model_used:
-        'deterministic-fallback-v7:pdf-text-v5-jd-specific',
+        'deterministic-fallback-v8:career-domain-v2-jd-specific',
     });
     return calibrateCandidateScore(score, candidate, jobDescription);
   }
@@ -572,7 +567,7 @@ export function calibrateCandidateScore(
     return {
       ...disciplined,
       model_used:
-        'evidence-calibrated:pdf-text-v5-jd-specific',
+        'evidence-calibrated:career-domain-v2-jd-specific',
     };
   const scale = ceiling / Math.max(1, disciplined.overall_score);
   return normalizeScore({
@@ -584,7 +579,7 @@ export function calibrateCandidateScore(
     evidence_score: Math.floor(disciplined.evidence_score * scale),
     recommendation:
       'Evidence-calibrated score. Verify the highlighted responsibilities and missing requirements during screening before deciding next steps.',
-    model_used: 'evidence-calibrated:pdf-text-v5-jd-specific',
+    model_used: 'evidence-calibrated:career-domain-v2-jd-specific',
   });
 }
 
@@ -603,8 +598,11 @@ function applyRoleDiscipline(
     resumeText: profile.resume_text ?? '',
     skills: profile.skills ?? [],
   });
-  if (alignment.eligible || alignment.family === 'other') return score;
-  const cap = 59;
+  const candidateClassification = classifyCareer(profile.resume_text ?? '', profile.current_title ?? 'Candidate');
+  const jobClassification = classifyJob(jobDescription);
+  const compatibility = domainCompatibility(candidateClassification, jobClassification);
+  if (compatibility >= 55 && (alignment.eligible || alignment.family === 'other')) return score;
+  const cap = Math.min(59, Math.max(25, compatibility));
   const scale = score.overall_score > cap ? cap / score.overall_score : 1;
   const disciplined = normalizeScore({
     ...score,

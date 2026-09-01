@@ -78,6 +78,14 @@ type Candidate = {
   relevantExperience: number;
   score: number;
   hasJobScore?: boolean;
+  domainMatchScore?: number | null;
+  primaryRole: string;
+  primaryDomain: string;
+  relatedRoles: string[];
+  domainStrengths: Array<{ domainId: string; domain: string; score: number }>;
+  architectureLevel: string;
+  source: string;
+  updatedAt: number;
   scoreBreakdown?: {
     mustHave: number;
     experience: number;
@@ -229,6 +237,13 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
       }
       if (earlyCandidateRequest) await earlyCandidateRequest;
       else await refreshCandidates(nextJobId);
+      if (nextJobId) {
+        const refreshedJobs = await fetch('/api/jobs');
+        if (refreshedJobs.ok) {
+          const refreshed = (await refreshedJobs.json()) as { jobs?: Job[] };
+          setJobList(refreshed.jobs ?? nextJobs);
+        }
+      }
     } catch (error) {
       setNotice(
         error instanceof Error
@@ -256,7 +271,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
   }
 
   function reviewJobRanking(jobId: string, strongOnly: boolean) {
-    const minimumScore = strongOnly ? 80 : 0;
+    const minimumScore = strongOnly ? 80 : 60;
     activeJobIdRef.current = jobId;
     setActiveJobId(jobId);
     setRankingMinScore(minimumScore);
@@ -657,13 +672,18 @@ function CandidateTable({
           <tr>
             {showJobScore && <th>Rank</th>}
             <th>Candidate</th>
+            <th>Primary role</th>
+            <th>Primary domain</th>
             {showJobScore && <th>JD match</th>}
-            <th>Relevant exp.</th>
-            <th>Best-fit roles</th>
+            <th>Experience</th>
+            {!showJobScore && <th>Location</th>}
+            <th>Related roles</th>
             <th>Strongest skills</th>
             <th>Screening questions</th>
             <th>Resume red flags</th>
             {showJobScore && <th>Missing / unclear</th>}
+            {!showJobScore && <th>Resume</th>}
+            {!showJobScore && <th>Added / source</th>}
             <th>Status</th>
           </tr>
         </thead>
@@ -691,6 +711,8 @@ function CandidateTable({
                   </span>
                 </div>
               </td>
+              <td><b>{candidate.primaryRole}</b></td>
+              <td><span className="domain-label">{candidate.primaryDomain}</span></td>
               {showJobScore && <td aria-label={`JD match ${candidate.score || 'not scored'}`}>
                 <div className="score-cell">
                   <span
@@ -718,19 +740,18 @@ function CandidateTable({
                   </span>
                 </div>
               </td>}
-              <td>{candidate.relevantExperience || 0} yrs</td>
+              <td>{candidate.experience || candidate.relevantExperience || 0} yrs</td>
+              {!showJobScore && <td>{candidate.location}</td>}
               <td>
                 <div className="role-fit-list">
-                  {candidate.bestFit.slice(0, 2).map((role) => (
-                    <span key={role.title} title={role.reason}>
-                      <b>{role.title}</b>
-                      <small>{role.confidence}% evidence fit</small>
+                  {candidate.relatedRoles.slice(0, 3).map((role) => (
+                    <span key={role}>
+                      <b>{role}</b>
                     </span>
                   ))}
-                  {!candidate.bestFit.length && (
+                  {!candidate.relatedRoles.length && (
                     <span>
-                      <b>Review role evidence</b>
-                      <small>Not inferred from title alone</small>
+                      <b>Primary role only</b>
                     </span>
                   )}
                 </div>
@@ -782,6 +803,8 @@ function CandidateTable({
                   {candidate.missing[0] ?? 'None flagged'}
                 </span>
               </td>}
+              {!showJobScore && <td><button type="button" className="insight-button" onClick={(event) => { event.stopPropagation(); onCandidate(candidate, 'resume'); }}><FileText size={14}/><span><b>View resume</b><small>{candidate.resumes[0]?.filename ?? 'Stored profile'}</small></span></button></td>}
+              {!showJobScore && <td><b>{new Date(candidate.updatedAt).toLocaleDateString()}</b><small className="table-subtext">{candidate.source}</small></td>}
               <td>
                 <button
                   aria-label={`Change status for ${candidate.name}`}

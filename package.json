@@ -11,6 +11,7 @@
     "start": "wrangler dev --config dist/server/wrangler.json",
     "intake:assistant": "node assistant/resume-intake.mjs",
     "lint": "oxlint",
+    "test:career": "node --experimental-strip-types --test tests/career-classifier.test.ts",
     "format": "oxfmt",
     "db:generate": "drizzle-kit generate"
   },
