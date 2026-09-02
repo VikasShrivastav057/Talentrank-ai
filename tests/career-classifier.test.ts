@@ -5,6 +5,7 @@ import {
   classifyJob,
   domainCompatibility,
 } from '../lib/career-classifier.ts';
+import { assessResumeCompleteness } from '../lib/resume-quality.ts';
 
 const securityResume = `
 Senior Security Architect
@@ -313,4 +314,41 @@ void test('unknown identity platform title remains dynamic and is not forced int
   assert.equal(result.primaryRole, 'Ping Identity Engineer');
   assert.equal(result.primaryDomainId, 'cybersecurity');
   assert.ok(result.architectureOwnershipLevel < 4);
+});
+
+void test('Salesforce Developer with supporting CPQ work remains a developer', () => {
+  const result = classifyCareer(
+    `Salesforce Developer with 12 years of experience. Developed Apex classes, LWC, triggers, Batch Apex, SOQL, Flows and REST integrations. Implemented Sales Cloud and Service Cloud features, fixed defects, wrote unit tests and managed CI/CD releases. Supported CPQ customizations and advanced approvals as one part of broader development delivery.`,
+    'Salesforce Developer',
+  );
+  assert.equal(result.primaryRole, 'Senior Salesforce Developer');
+  assert.ok(result.architectureOwnershipLevel < 4);
+});
+
+void test('resume completeness rejects title-only records and accepts full career evidence', () => {
+  const incomplete = assessResumeCompleteness('Senior Salesforce Developer');
+  assert.equal(incomplete.status, 'FAILED');
+  const complete = assessResumeCompleteness(`
+    Jane Candidate | jane@example.com
+    Professional Summary
+    Senior Salesforce Developer with 9 years of experience.
+    Technical Skills
+    Apex, LWC, SOQL, Flows, REST APIs, Git and CI/CD.
+    Professional Experience
+    Acme Corp | Senior Salesforce Developer | 2021 - Present
+    Responsibilities: Developed Apex classes, LWC components and integrations. Reviewed code and deployed releases.
+    Example Inc | Salesforce Developer | 2017 - 2021
+    Responsibilities: Built triggers, Batch Apex, Visualforce pages and Sales Cloud features.
+    Earlier Systems | Java Developer | 2014 - 2017
+    Responsibilities: Developed Java services and SQL integrations.
+    Education
+    Bachelor of Science in Computer Science
+    Certifications
+    Salesforce Platform Developer I
+    Projects
+    Customer onboarding automation and Service Cloud modernization.
+    ${'Delivered production features and documented resume-supported responsibilities. '.repeat(45)}
+  `);
+  assert.ok(['COMPLETE', 'LIKELY_COMPLETE'].includes(complete.status));
+  assert.ok(complete.employmentSignals >= 2);
 });

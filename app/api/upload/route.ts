@@ -128,6 +128,21 @@ export async function POST(request: Request) {
       profile.resume_text ?? profile.summary,
       profile.current_title,
     );
+    const parseQuality = profile.resume_parse;
+    const parseReady =
+      parseQuality?.status === 'COMPLETE' ||
+      parseQuality?.status === 'LIKELY_COMPLETE';
+    if (!parseReady) {
+      classification.primaryRole = 'Needs Reprocessing';
+      classification.primaryRoleConfidence = 0;
+      classification.classificationReasons = [
+        'Primary role withheld because the stored resume extraction is incomplete.',
+        ...(parseQuality?.concerns ?? []),
+      ];
+    }
+    const candidateStatus = parseReady
+      ? 'AI Reviewed'
+      : 'Resume Processing Incomplete';
     await DB.prepare(
       'UPDATE resume_processing_jobs SET stage = ?, progress = ?, updated_at = ? WHERE id = ?',
     )
@@ -185,7 +200,7 @@ export async function POST(request: Request) {
           JSON.stringify(classification.classificationReasons),
           JSON.stringify(classification),
           classification.version,
-          'AI Reviewed',
+          candidateStatus,
           Date.now(),
           candidateId,
         )
@@ -229,7 +244,7 @@ export async function POST(request: Request) {
           JSON.stringify(classification.classificationReasons),
           JSON.stringify(classification),
           classification.version,
-          'AI Reviewed',
+          candidateStatus,
           'Authorized resume upload',
           now,
           Date.now(),
@@ -252,8 +267,37 @@ export async function POST(request: Request) {
         now,
       )
       .run();
+    await DB.prepare(
+      'UPDATE candidate_resumes SET file_size = ?, extracted_char_count = ?, page_count = ?, parser_version = ?, completeness_status = ?, completeness_score = ?, parse_attempts = ?, last_parse_error = ?, last_processed_at = ?, structured_resume_json = ? WHERE id = ?',
+    )
+      .bind(
+        file.size,
+        parseQuality?.extractedCharacters ?? 0,
+        parseQuality?.pageCount ?? null,
+        parseQuality?.parserVersion ?? null,
+        parseQuality?.status ?? 'FAILED',
+        parseQuality?.score ?? 0,
+        1,
+        parseReady ? null : (parseQuality?.concerns.join(' ') ?? 'Extraction failed.'),
+        Date.now(),
+        JSON.stringify({
+          profile: {
+            currentTitle: profile.current_title,
+            totalExperience: profile.total_experience,
+            skills: profile.skills,
+            education: profile.education ?? [],
+            certifications: profile.certifications,
+            projects: profile.projects ?? [],
+            previousCompanies: profile.previous_companies ?? [],
+          },
+          classification,
+          parseQuality,
+        }),
+        resumeId,
+      )
+      .run();
     let score: Awaited<ReturnType<typeof scoreCandidateForJob>> | null = null;
-    if (jobId && intake.automaticScoring) {
+    if (parseReady && jobId && intake.automaticScoring) {
       const job = await DB.prepare(
         'SELECT id, jd_text FROM jobs WHERE id = ? AND organization_id = ? LIMIT 1',
       )
@@ -333,11 +377,13 @@ export async function POST(request: Request) {
           Date.now(),
         )
         .run();
-    const activeJobMatching = await matchCandidateAgainstActiveJobs(
-      DB,
-      user.organization_id,
-      candidateId,
-    );
+    const activeJobMatching = parseReady
+      ? await matchCandidateAgainstActiveJobs(
+          DB,
+          user.organization_id,
+          candidateId,
+        )
+      : { completed: 0 };
     await DB.prepare(
       'INSERT INTO audit_logs (id, organization_id, user_id, action, entity_type, entity_id, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     )
@@ -354,6 +400,7 @@ export async function POST(request: Request) {
           analysisMode: profile.analysis_mode,
           score: score?.overall_score ?? null,
           activeJobsMatched: activeJobMatching.completed,
+          resumeCompleteness: parseQuality,
         }),
         Date.now(),
       )
@@ -362,8 +409,8 @@ export async function POST(request: Request) {
       'UPDATE resume_processing_jobs SET status = ?, stage = ?, progress = ?, candidate_id = ?, completed_at = ?, updated_at = ? WHERE id = ?',
     )
       .bind(
-        'processed',
-        'Completed',
+        parseReady ? 'processed' : 'incomplete_parse',
+        parseReady ? 'Completed' : 'Incomplete extraction',
         100,
         candidateId,
         Date.now(),
@@ -376,7 +423,7 @@ export async function POST(request: Request) {
       results: [
         {
           filename: file.name,
-          status: 'processed',
+          status: parseReady ? 'processed' : 'incomplete_parse',
           candidate: profile.full_name,
           candidateId,
           score: score?.overall_score ?? null,
@@ -386,7 +433,8 @@ export async function POST(request: Request) {
           analysisMode: profile.analysis_mode,
           activeJobsMatched: activeJobMatching.completed,
           progress: 100,
-          stage: 'Completed',
+          stage: parseReady ? 'Completed' : 'Incomplete extraction',
+          resumeCompleteness: parseQuality,
         },
       ],
     });

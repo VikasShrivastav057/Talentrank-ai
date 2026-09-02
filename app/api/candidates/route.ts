@@ -10,7 +10,7 @@ import {
   type CareerClassification,
 } from '@/lib/career-classifier';
 import { createId, ensureCoreTables, getBindings } from '@/lib/server';
-import { safeJson, type CandidateProfile } from '@/lib/recruiting';
+import { safeJson } from '@/lib/recruiting';
 import {
   matchCandidateAgainstActiveJobs,
   matchJobAgainstTalentPool,
@@ -68,7 +68,7 @@ export async function GET(request: Request) {
         DB.batch(
           rows.results.map((row) =>
             DB.prepare(
-              'SELECT id, original_filename, storage_path, content_type, uploaded_at, resume_text FROM candidate_resumes WHERE candidate_id = ? ORDER BY uploaded_at DESC',
+              'SELECT id, original_filename, storage_path, content_type, uploaded_at, resume_text, file_size, extracted_char_count, page_count, parser_version, completeness_status, completeness_score, parse_attempts, last_parse_error, last_processed_at FROM candidate_resumes WHERE candidate_id = ? ORDER BY uploaded_at DESC',
             ).bind(row.id),
           ),
         ),
@@ -204,6 +204,16 @@ export async function GET(request: Request) {
             contentType: resume.content_type,
             uploadedAt: Number(resume.uploaded_at),
             text: resume.resume_text ?? '',
+            fileSize: Number(resume.file_size ?? 0),
+            extractedCharacters: Number(resume.extracted_char_count ?? 0),
+            pageCount:
+              resume.page_count === null ? null : Number(resume.page_count),
+            parserVersion: resume.parser_version ?? null,
+            completenessStatus: resume.completeness_status ?? 'INCOMPLETE',
+            completenessScore: Number(resume.completeness_score ?? 0),
+            parseAttempts: Number(resume.parse_attempts ?? 0),
+            parseError: resume.last_parse_error ?? null,
+            lastProcessedAt: Number(resume.last_processed_at ?? 0),
           })),
           applications: applications.results.map((application) => ({
             date: Number(application.application_date),
@@ -600,19 +610,25 @@ export async function PATCH(request: Request) {
       action?: string;
     };
     const { DB, FILES } = getBindings();
-    if (body.action === 'reanalyze-all') {
+    if (
+      body.action === 'reanalyze-all' ||
+      body.action === 'reprocess-incomplete'
+    ) {
+      const incompleteOnly = body.action === 'reprocess-incomplete';
       const candidates = await DB.prepare(
         `SELECT candidates.*,
                 candidate_resumes.id AS current_resume_id,
                 candidate_resumes.original_filename AS current_resume_filename,
                 candidate_resumes.storage_path AS current_resume_storage_path,
                 candidate_resumes.content_type AS current_resume_content_type,
-                candidate_resumes.resume_text AS current_resume_text
+                candidate_resumes.resume_text AS current_resume_text,
+                candidate_resumes.file_size AS current_resume_file_size
          FROM candidates
          LEFT JOIN candidate_resumes
            ON candidate_resumes.candidate_id = candidates.id
           AND candidate_resumes.is_current = 1
-         WHERE candidates.organization_id = ?`,
+         WHERE candidates.organization_id = ?
+           ${incompleteOnly ? "AND COALESCE(candidate_resumes.completeness_status, 'INCOMPLETE') IN ('INCOMPLETE', 'FAILED')" : ''}`,
       )
         .bind(user.organization_id)
         .all<Record<string, unknown>>();
@@ -628,12 +644,49 @@ export async function PATCH(request: Request) {
             }
           : undefined;
         const refreshed = await repairStoredProfile(DB, FILES, row, resume);
-        const profile = refreshed ?? profileFromRow(row, resume);
+        const candidateId = textValue(row.id);
+        if (!refreshed) {
+          await DB.prepare(
+            "UPDATE candidates SET status = 'Original Resume Missing', updated_at = ? WHERE id = ?",
+          )
+            .bind(Date.now(), candidateId)
+            .run();
+          return {
+            candidateId,
+            candidateName: textValue(row.full_name, 'Candidate'),
+            currentTitle: textValue(row.current_title, 'Candidate'),
+            beforeRole,
+            afterRole: beforeRole,
+            roleCluster: '',
+            changed: false,
+            outcome: 'missing_original',
+          };
+        }
+        const profile = refreshed;
+        const parseReady =
+          profile.resume_parse?.status === 'COMPLETE' ||
+          profile.resume_parse?.status === 'LIKELY_COMPLETE';
+        if (!parseReady) {
+          await DB.prepare(
+            "UPDATE candidates SET primary_role = 'Needs Reprocessing', primary_role_confidence = 0, status = 'Resume Processing Incomplete', updated_at = ? WHERE id = ?",
+          )
+            .bind(Date.now(), candidateId)
+            .run();
+          return {
+            candidateId,
+            candidateName: textValue(row.full_name, 'Candidate'),
+            currentTitle: profile.current_title,
+            beforeRole,
+            afterRole: 'Needs Reprocessing',
+            roleCluster: '',
+            changed: beforeRole !== 'Needs Reprocessing',
+            outcome: 'incomplete_parse',
+          };
+        }
         const classification = classifyCareer(
           profile.resume_text ?? profile.summary,
           profile.current_title,
         );
-        const candidateId = textValue(row.id);
         await persistClassification(DB, candidateId, classification);
         const saved = await DB.prepare(
           'SELECT primary_role, classification_version FROM candidates WHERE id = ? AND organization_id = ? LIMIT 1',
@@ -655,6 +708,7 @@ export async function PATCH(request: Request) {
           afterRole: saved.primary_role,
           roleCluster: classification.roleCluster,
           changed: beforeRole !== saved.primary_role,
+          outcome: 'reprocessed',
         };
         await DB.prepare(
           'INSERT INTO audit_logs (id, organization_id, user_id, action, entity_type, entity_id, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -692,6 +746,14 @@ export async function PATCH(request: Request) {
         jobs: jobs.results.length,
         changed: changes.filter((change) => change.changed).length,
         changes: changes.filter((change) => change.changed),
+        complete: changes.filter((change) => change.outcome === 'reprocessed')
+          .length,
+        incomplete: changes.filter(
+          (change) => change.outcome === 'incomplete_parse',
+        ).length,
+        missingOriginal: changes.filter(
+          (change) => change.outcome === 'missing_original',
+        ).length,
         classificationVersion: CAREER_CLASSIFIER_VERSION,
       });
     }
@@ -721,7 +783,30 @@ export async function PATCH(request: Request) {
         { status: 409 },
       );
     const refreshed = await repairStoredProfile(DB, FILES, row, resume);
-    const profile = refreshed ?? profileFromRow(row, resume);
+    if (!refreshed)
+      return NextResponse.json(
+        { ok: false, error: 'The original stored resume could not be retrieved.' },
+        { status: 409 },
+      );
+    const profile = refreshed;
+    const parseReady =
+      profile.resume_parse?.status === 'COMPLETE' ||
+      profile.resume_parse?.status === 'LIKELY_COMPLETE';
+    if (!parseReady) {
+      await DB.prepare(
+        "UPDATE candidates SET primary_role = 'Needs Reprocessing', primary_role_confidence = 0, status = 'Resume Processing Incomplete', updated_at = ? WHERE id = ?",
+      )
+        .bind(Date.now(), body.candidateId)
+        .run();
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'The original resume was recovered, but extraction is incomplete.',
+          resumeCompleteness: profile.resume_parse,
+        },
+        { status: 422 },
+      );
+    }
     const classification = classifyCareer(
       profile.resume_text ?? profile.summary,
       profile.current_title,
@@ -817,7 +902,36 @@ async function repairStoredProfile(
       { type: textValue(resume.content_type, 'application/pdf') },
     );
     const profile = await analyzeResume(file);
-    if ((profile.resume_text?.trim().length ?? 0) < 200) return null;
+    const parseQuality = profile.resume_parse;
+    await DB.prepare(
+      'UPDATE candidate_resumes SET resume_text = ?, file_size = ?, extracted_char_count = ?, page_count = ?, parser_version = ?, completeness_status = ?, completeness_score = ?, parse_attempts = COALESCE(parse_attempts, 0) + 1, last_parse_error = ?, last_processed_at = ?, structured_resume_json = ? WHERE id = ?',
+    )
+      .bind(
+        profile.resume_text ?? '',
+        Number(resume.file_size ?? row.current_resume_file_size ?? 0),
+        parseQuality?.extractedCharacters ?? 0,
+        parseQuality?.pageCount ?? null,
+        parseQuality?.parserVersion ?? null,
+        parseQuality?.status ?? 'FAILED',
+        parseQuality?.score ?? 0,
+        parseQuality?.concerns.join(' ') || null,
+        Date.now(),
+        JSON.stringify({
+          profile: {
+            currentTitle: profile.current_title,
+            totalExperience: profile.total_experience,
+            skills: profile.skills,
+            education: profile.education ?? [],
+            certifications: profile.certifications,
+            projects: profile.projects ?? [],
+            previousCompanies: profile.previous_companies ?? [],
+          },
+          parseQuality,
+        }),
+        resume.id,
+      )
+      .run();
+    if ((profile.resume_text?.trim().length ?? 0) < 80) return profile;
     const now = Date.now();
     await DB.prepare(
       'UPDATE candidates SET full_name = ?, email = COALESCE(?, email), phone = COALESCE(?, phone), location = COALESCE(?, location), linkedin_url = COALESCE(?, linkedin_url), current_title = ?, current_company = COALESCE(?, current_company), total_experience = ?, relevant_experience = ?, skills_json = ?, tools_json = ?, certifications_json = ?, domains_json = ?, education_json = ?, projects_json = ?, previous_companies_json = ?, ai_summary = ?, updated_at = ? WHERE id = ?',
@@ -843,11 +957,6 @@ async function repairStoredProfile(
         now,
         row.id,
       )
-      .run();
-    await DB.prepare(
-      'UPDATE candidate_resumes SET resume_text = ? WHERE id = ?',
-    )
-      .bind(profile.resume_text ?? '', resume.id)
       .run();
     await DB.prepare(
       'DELETE FROM candidate_best_fit_titles WHERE candidate_id = ?',
@@ -892,42 +1001,6 @@ async function repairStoredProfile(
   } catch {
     return null;
   }
-}
-
-function profileFromRow(
-  row: Record<string, unknown>,
-  resume?: Record<string, unknown>,
-): CandidateProfile {
-  const resumeText = textValue(resume?.resume_text);
-  const evidence = resumeText
-    .split(/[.\n•]/)
-    .map((item) => item.trim())
-    .filter((item) => item.length > 35 && item.length < 320)
-    .slice(0, 20);
-  return {
-    full_name: textValue(row.full_name, 'Candidate'),
-    email: row.email ? textValue(row.email) : null,
-    phone: row.phone ? textValue(row.phone) : null,
-    location: row.location ? textValue(row.location) : null,
-    linkedin_url: row.linkedin_url ? textValue(row.linkedin_url) : null,
-    current_title: textValue(row.current_title, 'Candidate'),
-    current_company: row.current_company
-      ? textValue(row.current_company)
-      : null,
-    total_experience: Number(row.total_experience ?? 0),
-    relevant_experience: Number(row.relevant_experience ?? 0),
-    skills: safeJson(row.skills_json, []),
-    tools: safeJson(row.tools_json, []),
-    certifications: safeJson(row.certifications_json, []),
-    domains: safeJson(row.domains_json, []),
-    education: safeJson(row.education_json, []),
-    projects: safeJson(row.projects_json, []),
-    previous_companies: safeJson(row.previous_companies_json, []),
-    summary: textValue(row.ai_summary),
-    best_fit_titles: [],
-    evidence,
-    resume_text: resumeText,
-  };
 }
 
 function textValue(value: unknown, fallback = '') {

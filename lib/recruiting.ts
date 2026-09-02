@@ -1,4 +1,5 @@
 import type { CareerClassification } from './career-classifier';
+import type { ResumeParseQuality } from './resume-quality';
 
 export type CandidateProfile = {
   full_name: string;
@@ -23,6 +24,7 @@ export type CandidateProfile = {
   resume_text?: string;
   analysis_mode?: 'openai' | 'local';
   career_classification?: CareerClassification;
+  resume_parse?: ResumeParseQuality;
 };
 
 export type CandidateScore = {

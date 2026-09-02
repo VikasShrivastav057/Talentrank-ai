@@ -188,6 +188,15 @@ type Candidate = {
     contentType: string;
     uploadedAt: number;
     text: string;
+    fileSize: number;
+    extractedCharacters: number;
+    pageCount: number | null;
+    parserVersion: string | null;
+    completenessStatus: string;
+    completenessScore: number;
+    parseAttempts: number;
+    parseError: string | null;
+    lastProcessedAt: number;
   }>;
   applications: Array<{
     date: number;
@@ -998,6 +1007,15 @@ function CandidateTable({
                       <small>
                         {candidate.resumes[0]?.filename ?? 'Stored profile'}
                       </small>
+                      {candidate.resumes[0] && (
+                        <small>
+                          {candidate.resumes[0].completenessStatus.replace(
+                            /_/g,
+                            ' ',
+                          )}{' '}
+                          · {candidate.resumes[0].completenessScore}% extraction
+                        </small>
+                      )}
                     </span>
                   </button>
                 </td>
@@ -2584,11 +2602,49 @@ function SettingsView({
             {saving ? 'Saving…' : 'Save settings'}
           </button>
           {user.role === 'admin' && (
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={reprocessing}
-              onClick={async () => {
+            <>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={reprocessing}
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      'Reprocess resumes marked incomplete or failed from their original stored files?',
+                    )
+                  )
+                    return;
+                  setReprocessing(true);
+                  const response = await fetch('/api/candidates', {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'reprocess-incomplete' }),
+                  });
+                  const data = (await response.json()) as {
+                    error?: string;
+                    candidates?: number;
+                    complete?: number;
+                    incomplete?: number;
+                    missingOriginal?: number;
+                  };
+                  setReprocessing(false);
+                  setNotice(
+                    response.ok
+                      ? `Reprocessed ${data.candidates ?? 0} resumes: ${data.complete ?? 0} recovered, ${data.incomplete ?? 0} still incomplete, ${data.missingOriginal ?? 0} missing originals.`
+                      : (data.error ?? 'Resume reprocessing failed.'),
+                  );
+                }}
+              >
+                <RefreshCw size={16} />
+                {reprocessing
+                  ? 'Reprocessing resumes…'
+                  : 'Reprocess incomplete resumes'}
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={reprocessing}
+                onClick={async () => {
                 if (
                   !window.confirm(
                     'Re-analyze every stored resume, update professional roles, and recalculate all active-job matches?',
@@ -2625,11 +2681,14 @@ function SettingsView({
                     ? `Re-analyzed ${data.candidates ?? 0} candidates; ${data.changed ?? 0} roles changed; recalculated ${data.jobs ?? 0} active jobs.${examples ? ` ${examples}` : ''}`
                     : (data.error ?? 'Reprocessing failed.'),
                 );
-              }}
-            >
-              <RefreshCw size={16} />
-              {reprocessing ? 'Re-analyzing all candidates…' : 'Re-analyze all candidates'}
-            </button>
+                }}
+              >
+                <RefreshCw size={16} />
+                {reprocessing
+                  ? 'Reprocessing all resumes…'
+                  : 'Reprocess all resumes'}
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -3115,6 +3174,11 @@ function ResumeContent({ candidate }: { candidate: Candidate }) {
           <span>
             <FileText size={15} />
             {resume.filename}
+            <small>
+              {resume.completenessStatus.replace(/_/g, ' ')} ·{' '}
+              {resume.completenessScore}% extraction
+              {resume.pageCount ? ` · ${resume.pageCount} pages` : ''}
+            </small>
           </span>
           <a
             href={`/api/resumes?id=${encodeURIComponent(resume.id)}`}
@@ -3142,14 +3206,21 @@ function ResumeContent({ candidate }: { candidate: Candidate }) {
         </span>
       </div>
       {resume && (
-        <a
-          className="resume-download"
-          href={`/api/resumes?id=${encodeURIComponent(resume.id)}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <ExternalLink size={14} /> Open original {resume.filename}
-        </a>
+        <>
+          <a
+            className="resume-download"
+            href={`/api/resumes?id=${encodeURIComponent(resume.id)}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            <ExternalLink size={14} /> Open original {resume.filename}
+          </a>
+          <p className="recommendation-copy">
+            Resume extraction: {resume.completenessStatus.replace(/_/g, ' ')} ·{' '}
+            {resume.completenessScore}%
+            {resume.parseError ? ` · ${resume.parseError}` : ''}
+          </p>
+        </>
       )}
       <section>
         <h3>Professional summary</h3>

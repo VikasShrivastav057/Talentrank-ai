@@ -112,6 +112,20 @@ export const candidateResumes = sqliteTable(
     contentType: text('content_type'),
     resumeText: text('resume_text'),
     resumeHash: text('resume_hash').notNull(),
+    fileSize: integer('file_size').notNull().default(0),
+    extractedCharCount: integer('extracted_char_count').notNull().default(0),
+    pageCount: integer('page_count'),
+    parserVersion: text('parser_version'),
+    completenessStatus: text('completeness_status')
+      .notNull()
+      .default('INCOMPLETE'),
+    completenessScore: integer('completeness_score').notNull().default(0),
+    parseAttempts: integer('parse_attempts').notNull().default(1),
+    lastParseError: text('last_parse_error'),
+    lastProcessedAt: integer('last_processed_at'),
+    structuredResumeJson: text('structured_resume_json')
+      .notNull()
+      .default('{}'),
     uploadedAt: integer('uploaded_at').notNull(),
     isCurrent: integer('is_current', { mode: 'boolean' })
       .notNull()

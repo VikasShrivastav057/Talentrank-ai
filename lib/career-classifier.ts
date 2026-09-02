@@ -476,7 +476,11 @@ function analyzeSalesforceRole(
   const architectAllowed = ownershipLevel >= 4 && architectStrength >= 75;
   let role = 'Salesforce Professional';
   if (architectAllowed) role = 'Salesforce Architect';
-  else if (/\b(?:salesforce )?cpq\b/i.test(combined))
+  else if (
+    /\b(?:salesforce )?cpq\b/i.test(combined) &&
+    (!/\b(?:salesforce )?developer\b/i.test(currentTitle) ||
+      developerStrength < 50)
+  )
     role = senior
       ? 'Senior Salesforce CPQ Consultant'
       : 'Salesforce CPQ Consultant';

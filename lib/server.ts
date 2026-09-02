@@ -67,6 +67,13 @@ export async function ensureCoreTables() {
       }>()
     ).results.map((column) => column.name),
   );
+  const resumeColumns = new Set(
+    (
+      await DB.prepare('PRAGMA table_info(candidate_resumes)').all<{
+        name: string;
+      }>()
+    ).results.map((column) => column.name),
+  );
   const settingsColumns = new Set(
     (
       await DB.prepare('PRAGMA table_info(organization_settings)').all<{
@@ -139,6 +146,18 @@ export async function ensureCoreTables() {
     ['attempt_count', 'INTEGER NOT NULL DEFAULT 1'],
     ['completed_at', 'INTEGER'],
   ];
+  const resumeDefinitions = [
+    ['file_size', 'INTEGER NOT NULL DEFAULT 0'],
+    ['extracted_char_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['page_count', 'INTEGER'],
+    ['parser_version', 'TEXT'],
+    ['completeness_status', "TEXT NOT NULL DEFAULT 'INCOMPLETE'"],
+    ['completeness_score', 'INTEGER NOT NULL DEFAULT 0'],
+    ['parse_attempts', 'INTEGER NOT NULL DEFAULT 1'],
+    ['last_parse_error', 'TEXT'],
+    ['last_processed_at', 'INTEGER'],
+    ['structured_resume_json', "TEXT NOT NULL DEFAULT '{}'"],
+  ];
   const additions = [
     ...candidateDefinitions
       .filter(([name]) => !candidateColumns.has(name))
@@ -150,6 +169,13 @@ export async function ensureCoreTables() {
       .map(([name, definition]) =>
         DB.prepare(
           `ALTER TABLE resume_processing_jobs ADD COLUMN ${name} ${definition}`,
+        ),
+      ),
+    ...resumeDefinitions
+      .filter(([name]) => !resumeColumns.has(name))
+      .map(([name, definition]) =>
+        DB.prepare(
+          `ALTER TABLE candidate_resumes ADD COLUMN ${name} ${definition}`,
         ),
       ),
     ...jobDefinitions

@@ -12,6 +12,7 @@ import {
   analyzeJobStructure,
   scoreStructuredCandidate,
 } from './job-intelligence';
+import { assessResumeCompleteness } from './resume-quality';
 
 type JsonSchema = Record<string, unknown>;
 
@@ -116,30 +117,53 @@ export async function analyzeJobDescription(jd: string, suppliedTitle = '') {
 }
 
 async function localResumeText(file: File, bytes: Uint8Array) {
-  if (file.type === 'text/plain' || /\.(txt|doc)$/i.test(file.name))
-    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  if (file.type === 'text/plain' || /\.txt$/i.test(file.name))
+    return {
+      text: new TextDecoder('utf-8', { fatal: false }).decode(bytes),
+      pageCount: null,
+    };
+  if (/\.doc$/i.test(file.name)) {
+    const text = new TextDecoder('windows-1252', { fatal: false })
+      .decode(bytes)
+      .split('')
+      .map((character) => {
+        const code = character.charCodeAt(0);
+        return code < 32 && ![9, 10, 13].includes(code) ? ' ' : character;
+      })
+      .join('')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return { text, pageCount: null };
+  }
   if (
     /wordprocessingml/i.test(file.type) ||
     /\.docx$/i.test(file.name)
   ) {
     try {
       const extracted = extractDocxText(bytes);
-      if (extracted.length > 80) return extracted.slice(0, 100_000);
+      if (extracted.length > 80) return { text: extracted, pageCount: null };
     } catch {
       // Keep the original file available when a damaged Word archive fails.
     }
-    return '';
+    return { text: '', pageCount: null };
   }
   if (/\.pdf$/i.test(file.name)) {
     try {
       const extracted = await extractText(bytes, { mergePages: true });
       if (extracted.text.trim().length > 80)
-        return extracted.text.replace(/[ \t]+/g, ' ').slice(0, 100_000);
+        return {
+          text: extracted.text.replace(/[ \t]+/g, ' '),
+          pageCount:
+            'totalPages' in extracted && typeof extracted.totalPages === 'number'
+              ? extracted.totalPages
+              : null,
+        };
     } catch {
       // Some damaged PDFs can still expose a basic literal text layer.
     }
     const raw = new TextDecoder('latin1').decode(bytes);
-    return [...raw.matchAll(/\((?:[^()\\]|\\[()nrtbf\\]){3,}\)/g)]
+    return {
+      text: [...raw.matchAll(/\((?:[^()\\]|\\[()nrtbf\\]){3,}\)/g)]
       .map((match) =>
         match[0]
           .slice(1, -1)
@@ -148,10 +172,11 @@ async function localResumeText(file: File, bytes: Uint8Array) {
           .replace(/\\r/g, ' '),
       )
       .join(' ')
-      .replace(/\s+/g, ' ')
-      .slice(0, 60_000);
+      .replace(/\s+/g, ' '),
+      pageCount: null,
+    };
   }
-  return '';
+  return { text: '', pageCount: null };
 }
 
 function fallbackProfile(file: File, readable: string): CandidateProfile {
@@ -261,7 +286,9 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
 
 export async function analyzeResume(file: File): Promise<CandidateProfile> {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const readable = await localResumeText(file, bytes);
+  const extracted = await localResumeText(file, bytes);
+  const readable = extracted.text;
+  const resumeParse = assessResumeCompleteness(readable, extracted.pageCount);
   let binary = '';
   for (let index = 0; index < bytes.length; index += 0x8000)
     binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
@@ -342,6 +369,7 @@ export async function analyzeResume(file: File): Promise<CandidateProfile> {
       ...result,
       resume_text: readable,
       analysis_mode: 'openai',
+      resume_parse: resumeParse,
     } as CandidateProfile;
     const classification = classifyCareer(readable, profile.current_title);
     return {
@@ -349,7 +377,7 @@ export async function analyzeResume(file: File): Promise<CandidateProfile> {
       best_fit_titles: [classification.primaryRole, ...classification.relatedRoles],
     };
   } catch {
-    return fallbackProfile(file, readable);
+    return { ...fallbackProfile(file, readable), resume_parse: resumeParse };
   }
 }
 
