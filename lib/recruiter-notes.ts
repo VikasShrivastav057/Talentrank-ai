@@ -112,12 +112,14 @@ export function buildRecruiterNotes(
     score.candidate_category ?? '',
   );
   const firstMatches = strongestMatches.slice(0, 3).join(', ');
+  const matchDescription = score.match_level?.toLowerCase() ?? 'job match';
+  const matchArticle = /^[aeiou]/i.test(matchDescription) ? 'an' : 'a';
   const functionSentence = score.professional_function_match != null
     ? `The professional-function alignment is ${score.professional_function_match}%, so platform or keyword overlap is not being used as a substitute for the candidate's actual career function.`
     : '';
   const whyFit = aligned
     ? [
-        `${profile.full_name} is a ${score.match_level?.toLowerCase() ?? 'job match'} for the ${job.job_title} position because the resume provides direct evidence for ${firstMatches || 'the role’s core responsibilities'}.`,
+        `${profile.full_name} is ${matchArticle} ${matchDescription} for the ${job.job_title} position because the resume provides direct evidence for ${firstMatches || 'the role’s core responsibilities'}.`,
         matched.length
           ? `${matched.slice(0, 3).map((item) => `${item.requirement} (${item.responsibilityLevel.toLowerCase()})`).join(', ')} align with requirements taken directly from this job description.`
           : 'The stored score is supported by the resume evidence shown below; any requirement without evidence is explicitly marked for validation.',

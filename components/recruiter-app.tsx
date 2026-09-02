@@ -3688,7 +3688,19 @@ function ResumeContent({ candidate }: { candidate: Candidate }) {
 function ScoreBreakdown({ candidate }: { candidate: Candidate }) {
   const breakdown = candidate.scoreBreakdown ?? {};
   const rows =
-    'domain' in breakdown
+    'professionalFunction' in breakdown
+      ? ([
+          ['Professional function', breakdown.professionalFunction ?? 0, 25],
+          ['Role-level alignment', breakdown.roleAlignment ?? 0, 15],
+          ['Critical requirements', breakdown.critical ?? 0, 20],
+          ['Relevant responsibilities', breakdown.responsibilities ?? 0, 15],
+          ['Relevant experience', breakdown.functionalExperience ?? 0, 10],
+          ['Technical skills', breakdown.technical ?? 0, 7],
+          ['Seniority', breakdown.seniority ?? 0, 3],
+          ['Platform alignment', breakdown.platform ?? 0, 3],
+          ['Industry / regulatory', breakdown.industryRegulatory ?? 0, 2],
+        ] as const)
+      : 'domain' in breakdown
       ? ([
           ['Professional domain', breakdown.domain ?? 0, 20],
           ['Role-level alignment', breakdown.roleAlignment ?? 0, 15],
