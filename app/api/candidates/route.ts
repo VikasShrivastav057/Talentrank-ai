@@ -1,22 +1,19 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { analyzeResume, scoreCandidateForJob } from '@/lib/openai';
+import { analyzeResume } from '@/lib/openai';
 import { buildCandidateInsights } from '@/lib/candidate-insights';
 import {
-  CAREER_CLASSIFIER_VERSION,
   classifyCareer,
   classifyJob,
   domainCompatibility,
   type CareerClassification,
 } from '@/lib/career-classifier';
 import { createId, ensureCoreTables, getBindings } from '@/lib/server';
+import { safeJson, type CandidateProfile } from '@/lib/recruiting';
 import {
-  safeJson,
-  type CandidateProfile,
-  type CandidateScore,
-} from '@/lib/recruiting';
-import { MATCHING_VERSION } from '@/lib/job-intelligence';
-import { matchCandidateAgainstActiveJobs } from '@/lib/matching-engine';
+  matchCandidateAgainstActiveJobs,
+  matchJobAgainstTalentPool,
+} from '@/lib/matching-engine';
 
 export async function GET(request: Request) {
   const user = await getSessionUser(request);
@@ -27,12 +24,16 @@ export async function GET(request: Request) {
     );
   try {
     await ensureCoreTables();
-    const { DB, FILES } = getBindings();
-    const jobId = new URL(request.url).searchParams.get('jobId');
+    const { DB } = getBindings();
+    const parameters = new URL(request.url).searchParams;
+    const jobId = parameters.get('jobId');
+    const candidateId = parameters.get('id');
+    if (!candidateId)
+      return listCandidates(DB, user.organization_id, parameters);
     const rows = await DB.prepare(
-      'SELECT * FROM candidates WHERE organization_id = ? ORDER BY updated_at DESC',
+      'SELECT * FROM candidates WHERE organization_id = ? AND id = ? LIMIT 1',
     )
-      .bind(user.organization_id)
+      .bind(user.organization_id, candidateId)
       .all<Record<string, unknown>>();
     const selectedJob = jobId
       ? await DB.prepare(
@@ -87,20 +88,13 @@ export async function GET(request: Request) {
           Record<string, unknown>
         >;
         const latestResume = resumes.results[0];
-        let score = (scoreBatches[index] as D1Result<Record<string, unknown>>)
+        const score = (scoreBatches[index] as D1Result<Record<string, unknown>>)
           .results[0];
-        const repairedProfile = shouldRepairProfile(row, latestResume)
-          ? await repairStoredProfile(DB, FILES, row, latestResume)
-          : null;
-        const classification = classifyCareer(
-          textValue(latestResume?.resume_text),
-          textValue(row.current_title, 'Candidate'),
-        );
-        if (
-          row.classification_version !== CAREER_CLASSIFIER_VERSION ||
-          repairedProfile
-        )
-          await persistClassification(DB, textValue(row.id), classification);
+        const classification =
+          safeJson<CareerClassification | null>(
+            row.classification_data_json,
+            null,
+          ) ?? classifyCareer('', textValue(row.current_title, 'Candidate'));
         Object.assign(row, {
           primary_role: classification.primaryRole,
           primary_domain: classification.primaryDomain,
@@ -109,36 +103,6 @@ export async function GET(request: Request) {
           architecture_level: classification.architectureLevel,
           classification_version: classification.version,
         });
-        const needsUpdatedScore =
-          !score ||
-          Boolean(repairedProfile) ||
-          textValue(score.scoring_version) !== MATCHING_VERSION;
-        if (needsUpdatedScore && selectedJob) {
-          try {
-            const scoringProfile =
-              repairedProfile ?? profileFromRow(row, latestResume);
-            const generated = await scoreCandidateForJob(
-              scoringProfile,
-              selectedJob.jd_text,
-            );
-            await saveGeneratedScore(
-              DB,
-              textValue(row.id),
-              selectedJob.id,
-              generated,
-              generated.domain_match_score ??
-                (selectedJobClassification
-                  ? domainCompatibility(
-                      classification,
-                      selectedJobClassification,
-                    )
-                  : 0),
-            );
-            score = scoreRecord(generated);
-          } catch {
-            // Keep the profile visible even if one candidate cannot be scored.
-          }
-        }
         const applications = applicationBatches[index] as D1Result<
           Record<string, unknown>
         >;
@@ -240,7 +204,8 @@ export async function GET(request: Request) {
           seniority: classification.seniority,
           leadershipLevel: classification.leadershipLevel,
           roleType: classification.roleType,
-          classificationReasons: classification.classificationReasons,
+          classificationReasons: classification.classificationReasons ?? [],
+          specializations: classification.specializations ?? [],
           source: row.source,
           bestFit: [
             classification.primaryRole,
@@ -290,6 +255,197 @@ export async function GET(request: Request) {
   }
 }
 
+async function listCandidates(
+  DB: ReturnType<typeof getBindings>['DB'],
+  organizationId: string,
+  parameters: URLSearchParams,
+) {
+  const page = Math.max(1, Number(parameters.get('page') ?? 1));
+  const limit = Math.max(
+    10,
+    Math.min(50, Number(parameters.get('limit') ?? 25)),
+  );
+  const offset = (page - 1) * limit;
+  const jobId = parameters.get('jobId') ?? '';
+  const query = (parameters.get('q') ?? '').trim();
+  const role = parameters.get('role') ?? '';
+  const family = parameters.get('family') ?? '';
+  const location = parameters.get('location') ?? '';
+  const status = parameters.get('status') ?? '';
+  const minimumExperience = Math.max(
+    0,
+    Number(parameters.get('minExperience') ?? 0),
+  );
+  const architecture = parameters.get('architecture');
+  const conditions = ['candidates.organization_id = ?'];
+  const bindings: unknown[] = [organizationId];
+  if (query) {
+    conditions.push(
+      '(candidates.full_name LIKE ? OR candidates.primary_role LIKE ? OR candidates.location LIKE ? OR candidates.skills_json LIKE ? OR candidates.specialization_json LIKE ?)',
+    );
+    const value = `%${query}%`;
+    bindings.push(value, value, value, value, value);
+  }
+  if (role) {
+    conditions.push('candidates.primary_role = ?');
+    bindings.push(role);
+  }
+  if (family) {
+    conditions.push('candidates.primary_domain = ?');
+    bindings.push(family);
+  }
+  if (location) {
+    conditions.push('candidates.location = ?');
+    bindings.push(location);
+  }
+  if (status) {
+    conditions.push('candidates.status = ?');
+    bindings.push(status);
+  }
+  if (minimumExperience) {
+    conditions.push('candidates.total_experience >= ?');
+    bindings.push(minimumExperience);
+  }
+  if (architecture !== null && architecture !== '') {
+    conditions.push('candidates.architecture_ownership_level = ?');
+    bindings.push(Number(architecture));
+  }
+  if (jobId) {
+    conditions.push(
+      'scores.job_id = ?',
+      'scores.overall_score >= 60',
+      'scores.domain_match_score >= 55',
+      "scores.status = 'completed'",
+    );
+    bindings.push(jobId);
+  }
+  const join = jobId
+    ? 'INNER JOIN candidate_job_scores scores ON scores.candidate_id = candidates.id'
+    : 'LEFT JOIN candidate_job_scores scores ON 1 = 0';
+  const where = conditions.join(' AND ');
+  const [rows, count] = await Promise.all([
+    DB.prepare(
+      `SELECT candidates.id, candidates.full_name, candidates.current_title, candidates.current_company, candidates.location, candidates.email, candidates.phone, candidates.total_experience, candidates.relevant_experience, candidates.skills_json, candidates.primary_role, candidates.primary_domain, candidates.related_roles_json, candidates.domain_strengths_json, candidates.architecture_level, candidates.architecture_ownership_level, candidates.primary_role_confidence, candidates.developer_strength, candidates.architect_strength, candidates.seniority, candidates.leadership_level, candidates.specialization_json, candidates.classification_reason_json, candidates.status, candidates.source, candidates.updated_at, scores.overall_score, scores.domain_match_score, scores.match_level, scores.detailed_breakdown_json FROM candidates ${join} WHERE ${where} ORDER BY ${jobId ? 'scores.overall_score DESC,' : ''} candidates.updated_at DESC LIMIT ? OFFSET ?`,
+    )
+      .bind(...bindings, limit, offset)
+      .all<Record<string, unknown>>(),
+    DB.prepare(
+      `SELECT COUNT(*) AS count FROM candidates ${join} WHERE ${where}`,
+    )
+      .bind(...bindings)
+      .first<{ count: number }>(),
+  ]);
+  const candidates = rows.results.map((row) => {
+    const name = textValue(row.full_name, 'Candidate');
+    const classificationReasons = safeJson<string[]>(
+      row.classification_reason_json,
+      [],
+    );
+    return {
+      id: row.id,
+      name,
+      initials: name
+        .split(/\s+/)
+        .map((part) => part[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase(),
+      title: textValue(row.current_title, 'Candidate'),
+      company: textValue(row.current_company),
+      location: textValue(row.location, 'Location not listed'),
+      email: textValue(row.email),
+      phone: textValue(row.phone),
+      experience: Number(row.total_experience ?? 0),
+      relevantExperience: Number(row.relevant_experience ?? 0),
+      status: row.status,
+      score: Number(row.overall_score ?? 0),
+      hasJobScore: Boolean(jobId && row.overall_score !== null),
+      domainMatchScore: jobId ? Number(row.domain_match_score ?? 0) : null,
+      scoreBreakdown: jobId
+        ? safeJson(row.detailed_breakdown_json, null)
+        : null,
+      matchLevel: row.match_level ?? null,
+      primaryRole: textValue(
+        row.primary_role,
+        textValue(row.current_title, 'Technology Professional'),
+      ),
+      primaryDomain: textValue(row.primary_domain, 'Other Technology'),
+      relatedRoles: safeJson(row.related_roles_json, []),
+      domainStrengths: safeJson(row.domain_strengths_json, []),
+      architectureLevel: textValue(row.architecture_level, 'practitioner'),
+      architectureOwnershipLevel: Number(row.architecture_ownership_level ?? 0),
+      primaryRoleConfidence: Number(row.primary_role_confidence ?? 0),
+      developerStrength: Number(row.developer_strength ?? 0),
+      architectStrength: Number(row.architect_strength ?? 0),
+      seniority: textValue(row.seniority, 'professional'),
+      leadershipLevel: textValue(row.leadership_level, 'individual'),
+      roleType:
+        Number(row.architecture_ownership_level ?? 0) >= 4
+          ? 'architect'
+          : Number(row.architecture_ownership_level ?? 0) >= 3
+            ? 'technical-lead'
+            : 'individual-contributor',
+      classificationReasons,
+      specializations: safeJson(row.specialization_json, []),
+      source: row.source,
+      updatedAt: Number(row.updated_at ?? 0),
+      skills: safeJson(row.skills_json, []).slice(0, 12),
+      tools: [],
+      certifications: [],
+      domains: [],
+      education: [],
+      projects: [],
+      previousCompanies: [],
+      matched: [],
+      missing: [],
+      strengths: [],
+      gaps: [],
+      evidence: [],
+      requirementResults: [],
+      resumes: [],
+      applications: [],
+      screeningQuestions: [],
+      redFlags: [],
+      summary: '',
+      recommendation: jobId
+        ? 'Open the candidate for the stored job-specific analysis.'
+        : 'Open the candidate profile for full analysis.',
+      modelUsed: null,
+      bestFit: [
+        {
+          title: textValue(row.primary_role, textValue(row.current_title)),
+          confidence: Number(row.primary_role_confidence ?? 0),
+          reason:
+            classificationReasons[0] ??
+            'Supported by stored resume classification.',
+        },
+      ],
+      roleAlignment: {
+        eligible: true,
+        score: Number(row.domain_match_score ?? 100),
+        family: 'other' as const,
+        reason: 'Stored professional classification.',
+      },
+    };
+  });
+  const total = Number(count?.count ?? 0);
+  return NextResponse.json({
+    ok: true,
+    candidates,
+    pagination: {
+      page,
+      limit,
+      total,
+      hasMore: offset + candidates.length < total,
+    },
+    metrics: {
+      totalCandidates: total,
+      strongMatches: candidates.filter((candidate) => candidate.score >= 80)
+        .length,
+    },
+  });
+}
+
 async function persistClassification(
   DB: ReturnType<typeof getBindings>['DB'],
   candidateId: string,
@@ -297,7 +453,7 @@ async function persistClassification(
 ) {
   await DB.batch([
     DB.prepare(
-      'UPDATE candidates SET primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, architecture_ownership_level = ?, primary_role_confidence = ?, developer_strength = ?, architect_strength = ?, seniority = ?, leadership_level = ?, classification_reason_json = ?, classification_version = ?, classification_data_json = ?, updated_at = ? WHERE id = ?',
+      'UPDATE candidates SET primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, architecture_ownership_level = ?, primary_role_confidence = ?, developer_strength = ?, architect_strength = ?, seniority = ?, leadership_level = ?, classification_reason_json = ?, specialization_json = ?, classification_version = ?, classification_data_json = ?, updated_at = ? WHERE id = ?',
     ).bind(
       classification.primaryRole,
       classification.primaryDomain,
@@ -311,6 +467,7 @@ async function persistClassification(
       classification.seniority,
       classification.leadershipLevel,
       JSON.stringify(classification.classificationReasons),
+      JSON.stringify(classification.specializations),
       classification.version,
       JSON.stringify(classification),
       Date.now(),
@@ -359,12 +516,38 @@ export async function PATCH(request: Request) {
       candidateId?: string;
       action?: string;
     };
+    const { DB, FILES } = getBindings();
+    if (body.action === 'reanalyze-all') {
+      const candidates = await DB.prepare(
+        'SELECT candidates.*, candidate_resumes.resume_text FROM candidates LEFT JOIN candidate_resumes ON candidate_resumes.candidate_id = candidates.id AND candidate_resumes.is_current = 1 WHERE candidates.organization_id = ?',
+      )
+        .bind(user.organization_id)
+        .all<Record<string, unknown>>();
+      await mapWithConcurrency(candidates.results, 4, async (row) => {
+        const classification = classifyCareer(
+          textValue(row.resume_text),
+          textValue(row.current_title, 'Candidate'),
+        );
+        await persistClassification(DB, textValue(row.id), classification);
+      });
+      const jobs = await DB.prepare(
+        "SELECT id FROM jobs WHERE organization_id = ? AND status = 'Open'",
+      )
+        .bind(user.organization_id)
+        .all<{ id: string }>();
+      for (const job of jobs.results)
+        await matchJobAgainstTalentPool(DB, user.organization_id, job.id);
+      return NextResponse.json({
+        ok: true,
+        candidates: candidates.results.length,
+        jobs: jobs.results.length,
+      });
+    }
     if (!body.candidateId || body.action !== 'reanalyze')
       return NextResponse.json(
         { ok: false, error: 'Candidate and re-analysis action are required.' },
         { status: 400 },
       );
-    const { DB, FILES } = getBindings();
     const row = await DB.prepare(
       'SELECT * FROM candidates WHERE id = ? AND organization_id = ? LIMIT 1',
     )
@@ -410,28 +593,6 @@ export async function PATCH(request: Request) {
       { status: 500 },
     );
   }
-}
-
-function shouldRepairProfile(
-  row: Record<string, unknown>,
-  resume?: Record<string, unknown>,
-) {
-  const resumeText = textValue(resume?.resume_text).trim();
-  const skills = safeJson<string[]>(row.skills_json, []);
-  return (
-    Boolean(resume?.storage_path) &&
-    /pdf|wordprocessingml|docx/i.test(
-      `${textValue(resume?.content_type)} ${textValue(resume?.original_filename)}`,
-    ) &&
-    (resumeText.length < 200 ||
-      skills.length === 0 ||
-      /^(professional|career) summary$/i.test(textValue(row.full_name)) ||
-      /(?:requirements|regulatory|summary|experience|skills)[.!]?$/i.test(
-        textValue(row.full_name),
-      ) ||
-      /^(analyst|engineer|tester)$/i.test(textValue(row.current_title)) ||
-      textValue(row.current_title) === 'Candidate profile')
-  );
 }
 
 async function mapWithConcurrency<T, R>(
@@ -598,67 +759,4 @@ function recommendationForScore(score: number) {
   if (score >= 60)
     return 'Potential match. Confirm the missing or unclear requirements before advancing.';
   return 'Recruiter review required. Confirm the highlighted evidence in the original resume before deciding next steps.';
-}
-
-function scoreRecord(score: CandidateScore): Record<string, unknown> {
-  return {
-    overall_score: score.overall_score,
-    must_have_score: score.must_have_score,
-    experience_score: score.experience_score,
-    project_score: score.project_score,
-    preferred_score: score.preferred_score,
-    evidence_score: score.evidence_score,
-    matched_skills_json: JSON.stringify(score.matched_skills),
-    missing_skills_json: JSON.stringify(score.missing_skills),
-    strengths_json: JSON.stringify(score.strengths),
-    gaps_json: JSON.stringify(score.gaps),
-    recommendation: score.recommendation,
-    resume_evidence_json: JSON.stringify(score.resume_evidence),
-    model_used: score.model_used ?? 'deterministic-fallback',
-    domain_match_score: score.domain_match_score ?? 0,
-    detailed_breakdown_json: JSON.stringify(score.detailed_breakdown ?? {}),
-    requirement_results_json: JSON.stringify(score.requirement_results ?? []),
-    match_level: score.match_level ?? 'Weak Match',
-    scoring_version: MATCHING_VERSION,
-    status: 'completed',
-  };
-}
-
-async function saveGeneratedScore(
-  DB: ReturnType<typeof getBindings>['DB'],
-  candidateId: string,
-  jobId: string,
-  score: CandidateScore,
-  domainMatchScore: number,
-) {
-  const now = Date.now();
-  await DB.prepare(
-    'INSERT INTO candidate_job_scores (id, candidate_id, job_id, overall_score, domain_match_score, must_have_score, experience_score, project_score, preferred_score, evidence_score, matched_skills_json, missing_skills_json, strengths_json, gaps_json, recommendation, resume_evidence_json, model_used, detailed_breakdown_json, requirement_results_json, match_level, scoring_version, status, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id, job_id) DO UPDATE SET overall_score = excluded.overall_score, domain_match_score = excluded.domain_match_score, must_have_score = excluded.must_have_score, experience_score = excluded.experience_score, project_score = excluded.project_score, preferred_score = excluded.preferred_score, evidence_score = excluded.evidence_score, matched_skills_json = excluded.matched_skills_json, missing_skills_json = excluded.missing_skills_json, strengths_json = excluded.strengths_json, gaps_json = excluded.gaps_json, recommendation = excluded.recommendation, resume_evidence_json = excluded.resume_evidence_json, model_used = excluded.model_used, detailed_breakdown_json = excluded.detailed_breakdown_json, requirement_results_json = excluded.requirement_results_json, match_level = excluded.match_level, scoring_version = excluded.scoring_version, status = excluded.status, scored_at = excluded.scored_at',
-  )
-    .bind(
-      createId('score'),
-      candidateId,
-      jobId,
-      score.overall_score,
-      domainMatchScore,
-      score.must_have_score,
-      score.experience_score,
-      score.project_score,
-      score.preferred_score,
-      score.evidence_score,
-      JSON.stringify(score.matched_skills),
-      JSON.stringify(score.missing_skills),
-      JSON.stringify(score.strengths),
-      JSON.stringify(score.gaps),
-      score.recommendation,
-      JSON.stringify(score.resume_evidence),
-      score.model_used ?? 'deterministic-fallback',
-      JSON.stringify(score.detailed_breakdown ?? {}),
-      JSON.stringify(score.requirement_results ?? []),
-      score.match_level ?? 'Weak Match',
-      MATCHING_VERSION,
-      'completed',
-      now,
-    )
-    .run();
 }

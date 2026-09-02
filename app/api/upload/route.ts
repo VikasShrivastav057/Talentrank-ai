@@ -150,7 +150,7 @@ export async function POST(request: Request) {
 
     if (possibleExisting) {
       await DB.prepare(
-        'UPDATE candidates SET full_name = ?, email = COALESCE(?, email), phone = COALESCE(?, phone), location = COALESCE(?, location), linkedin_url = COALESCE(?, linkedin_url), current_title = ?, current_company = COALESCE(?, current_company), total_experience = ?, relevant_experience = ?, skills_json = ?, tools_json = ?, certifications_json = ?, domains_json = ?, education_json = ?, projects_json = ?, previous_companies_json = ?, ai_summary = ?, primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, classification_version = ?, status = ?, updated_at = ? WHERE id = ?',
+        'UPDATE candidates SET full_name = ?, email = COALESCE(?, email), phone = COALESCE(?, phone), location = COALESCE(?, location), linkedin_url = COALESCE(?, linkedin_url), current_title = ?, current_company = COALESCE(?, current_company), total_experience = ?, relevant_experience = ?, skills_json = ?, tools_json = ?, certifications_json = ?, domains_json = ?, education_json = ?, projects_json = ?, previous_companies_json = ?, ai_summary = ?, primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, architecture_ownership_level = ?, primary_role_confidence = ?, developer_strength = ?, architect_strength = ?, seniority = ?, leadership_level = ?, specialization_json = ?, classification_reason_json = ?, classification_data_json = ?, classification_version = ?, status = ?, updated_at = ? WHERE id = ?',
       )
         .bind(
           profile.full_name,
@@ -175,6 +175,15 @@ export async function POST(request: Request) {
           JSON.stringify(classification.relatedRoles),
           JSON.stringify(classification.domainStrengths),
           classification.architectureLevel,
+          classification.architectureOwnershipLevel,
+          classification.primaryRoleConfidence,
+          classification.developerStrength,
+          classification.architectStrength,
+          classification.seniority,
+          classification.leadershipLevel,
+          JSON.stringify(classification.specializations),
+          JSON.stringify(classification.classificationReasons),
+          JSON.stringify(classification),
           classification.version,
           'AI Reviewed',
           Date.now(),
@@ -183,7 +192,7 @@ export async function POST(request: Request) {
         .run();
     } else {
       await DB.prepare(
-        'INSERT INTO candidates (id, organization_id, full_name, email, phone, location, linkedin_url, current_title, current_company, total_experience, relevant_experience, skills_json, tools_json, certifications_json, domains_json, education_json, projects_json, previous_companies_json, ai_summary, primary_role, primary_domain, related_roles_json, domain_strengths_json, architecture_level, classification_version, status, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO candidates (id, organization_id, full_name, email, phone, location, linkedin_url, current_title, current_company, total_experience, relevant_experience, skills_json, tools_json, certifications_json, domains_json, education_json, projects_json, previous_companies_json, ai_summary, primary_role, primary_domain, related_roles_json, domain_strengths_json, architecture_level, architecture_ownership_level, primary_role_confidence, developer_strength, architect_strength, seniority, leadership_level, specialization_json, classification_reason_json, classification_data_json, classification_version, status, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
         .bind(
           candidateId,
@@ -210,6 +219,15 @@ export async function POST(request: Request) {
           JSON.stringify(classification.relatedRoles),
           JSON.stringify(classification.domainStrengths),
           classification.architectureLevel,
+          classification.architectureOwnershipLevel,
+          classification.primaryRoleConfidence,
+          classification.developerStrength,
+          classification.architectStrength,
+          classification.seniority,
+          classification.leadershipLevel,
+          JSON.stringify(classification.specializations),
+          JSON.stringify(classification.classificationReasons),
+          JSON.stringify(classification),
           classification.version,
           'AI Reviewed',
           'Authorized resume upload',

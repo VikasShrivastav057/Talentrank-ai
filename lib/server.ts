@@ -103,6 +103,7 @@ export async function ensureCoreTables() {
     ['seniority', 'TEXT'],
     ['leadership_level', 'TEXT'],
     ['classification_reason_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['specialization_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['classification_version', 'TEXT'],
     ['classification_data_json', "TEXT NOT NULL DEFAULT '{}'"],
   ];
@@ -111,6 +112,7 @@ export async function ensureCoreTables() {
     ['primary_role', 'TEXT'],
     ['role_type', 'TEXT'],
     ['required_architecture_level', 'INTEGER NOT NULL DEFAULT 0'],
+    ['job_description_hash', 'TEXT'],
     ['critical_requirements_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['important_requirements_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['optional_requirements_json', "TEXT NOT NULL DEFAULT '[]'"],

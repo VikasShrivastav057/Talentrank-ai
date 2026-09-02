@@ -5,7 +5,7 @@ import { createId, ensureCoreTables, getBindings } from '@/lib/server';
 import { getSessionUser } from '@/lib/auth';
 import { matchJobAgainstTalentPool } from '@/lib/matching-engine';
 import { safeJson } from '@/lib/recruiting';
-import { JOB_ANALYSIS_VERSION } from '@/lib/job-intelligence';
+import { getRequestExecutionContext } from 'vinext/shims/request-context';
 
 const jobInput = z.object({
   title: z.string().min(2),
@@ -63,15 +63,8 @@ export async function GET(request: Request) {
     await ensureCoreTables();
     await seedDefaultJob(user.organization_id);
     const DB = getBindings().DB;
-    const pendingJobs = await DB.prepare(
-      "SELECT id FROM jobs WHERE organization_id = ? AND status = 'Open' AND (matching_status = 'pending' OR analysis_version IS NULL OR analysis_version <> ?)",
-    )
-      .bind(user.organization_id, JOB_ANALYSIS_VERSION)
-      .all<{ id: string }>();
-    for (const pendingJob of pendingJobs.results)
-      await matchJobAgainstTalentPool(DB, user.organization_id, pendingJob.id);
     const rows = await DB.prepare(
-      `SELECT jobs.*, COUNT(DISTINCT CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.domain_match_score >= 55 AND candidate_job_scores.overall_score >= 60 THEN candidate_job_scores.candidate_id END) AS applicants, SUM(CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.overall_score >= 80 AND candidate_job_scores.domain_match_score >= 70 THEN 1 ELSE 0 END) AS strong_matches FROM jobs LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id LEFT JOIN candidates ON candidates.id = candidate_job_scores.candidate_id AND candidates.organization_id = jobs.organization_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC`,
+      `SELECT jobs.id, jobs.title, jobs.client, jobs.location, jobs.employment_type, jobs.minimum_experience, jobs.required_skills_json, jobs.preferred_skills_json, jobs.job_family, jobs.primary_role, jobs.critical_requirements_json, jobs.important_requirements_json, jobs.optional_requirements_json, jobs.matching_status, jobs.matching_error, jobs.last_matched_at, jobs.status, jobs.updated_at, COUNT(DISTINCT CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.domain_match_score >= 55 AND candidate_job_scores.overall_score >= 60 THEN candidate_job_scores.candidate_id END) AS applicants, SUM(CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.overall_score >= 80 AND candidate_job_scores.domain_match_score >= 70 THEN 1 ELSE 0 END) AS strong_matches FROM jobs LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id LEFT JOIN candidates ON candidates.id = candidate_job_scores.candidate_id AND candidates.organization_id = jobs.organization_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC LIMIT 50`,
     )
       .bind(user.organization_id)
       .all<Record<string, unknown>>();
@@ -82,7 +75,6 @@ export async function GET(request: Request) {
       location: row.location ?? '',
       employmentType: row.employment_type ?? '',
       minimumExperience: Number(row.minimum_experience ?? 0),
-      jdText: row.jd_text,
       requiredSkills: JSON.parse(
         typeof row.required_skills_json === 'string'
           ? row.required_skills_json
@@ -127,7 +119,6 @@ export async function POST(request: Request) {
         { status: 401 },
       );
     const input = jobInput.parse(await request.json());
-    const analysis = await analyzeJobDescription(input.jdText, input.title);
     await ensureCoreTables();
     const id = createId('job');
     const now = Date.now();
@@ -138,26 +129,36 @@ export async function POST(request: Request) {
       .bind(
         id,
         user.organization_id,
-        input.title || String(analysis.job_title),
+        input.title,
         input.client,
         input.location,
         input.employmentType,
         input.minimumExperience,
         input.jdText,
-        JSON.stringify(analysis.must_have_skills ?? []),
-        JSON.stringify(analysis.preferred_skills ?? []),
-        JSON.stringify(analysis),
+        '[]',
+        '[]',
+        '{}',
         input.notes,
         'Open',
         now,
         now,
       )
       .run();
-    const matching = await matchJobAgainstTalentPool(
+    const matchingTask = matchJobAgainstTalentPool(
       getBindings().DB,
       user.organization_id,
       id,
     );
+    const context = getRequestExecutionContext();
+    if (context) {
+      context.waitUntil(matchingTask);
+      return NextResponse.json({
+        ok: true,
+        id,
+        matching: { status: 'started' },
+      });
+    }
+    const matching = await matchingTask;
     return NextResponse.json({
       ok: true,
       id,

@@ -1,9 +1,10 @@
-import { classifyCareer } from './career-classifier';
+import type { CareerClassification } from './career-classifier';
 import {
   analyzeJobStructure,
   JOB_ANALYSIS_VERSION,
   MATCHING_VERSION,
   scoreStructuredCandidate,
+  type StructuredJobAnalysis,
 } from './job-intelligence';
 import type { CandidateProfile, CandidateScore } from './recruiting';
 import { safeJson } from './recruiting';
@@ -22,6 +23,9 @@ type JobRow = Record<string, unknown> & {
   id: string;
   title: string;
   jd_text: string;
+  structured_jd_json?: string | null;
+  analysis_version?: string | null;
+  job_description_hash?: string | null;
 };
 
 function text(value: unknown) {
@@ -54,41 +58,11 @@ function rowToProfile(row: CandidateRow): CandidateProfile {
     evidence: safeJson(text(row.projects_json), []),
     resume_text: text(row.resume_text),
     analysis_mode: 'local',
+    career_classification: safeJson<CareerClassification | undefined>(
+      text(row.classification_data_json),
+      undefined,
+    ),
   };
-}
-
-async function persistCandidateClassification(
-  DB: Database,
-  row: CandidateRow,
-  profile: CandidateProfile,
-) {
-  const classification = classifyCareer(
-    profile.resume_text ?? profile.summary,
-    profile.current_title,
-  );
-  await DB.prepare(
-    'UPDATE candidates SET primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, architecture_ownership_level = ?, primary_role_confidence = ?, developer_strength = ?, architect_strength = ?, seniority = ?, leadership_level = ?, classification_reason_json = ?, classification_version = ?, classification_data_json = ?, updated_at = ? WHERE id = ?',
-  )
-    .bind(
-      classification.primaryRole,
-      classification.primaryDomain,
-      JSON.stringify(classification.relatedRoles),
-      JSON.stringify(classification.domainStrengths),
-      classification.architectureLevel,
-      classification.architectureOwnershipLevel,
-      classification.primaryRoleConfidence,
-      classification.developerStrength,
-      classification.architectStrength,
-      classification.seniority,
-      classification.leadershipLevel,
-      JSON.stringify(classification.classificationReasons),
-      classification.version,
-      JSON.stringify(classification),
-      Date.now(),
-      row.id,
-    )
-    .run();
-  return classification;
 }
 
 async function saveMatch(
@@ -130,9 +104,34 @@ async function saveMatch(
 }
 
 async function analyzeAndPersistJob(DB: Database, job: JobRow) {
+  const hash = Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode(job.jd_text),
+      ),
+    ),
+    (byte) => byte.toString(16).padStart(2, '0'),
+  ).join('');
+  const stored = safeJson<StructuredJobAnalysis | null>(
+    text(job.structured_jd_json),
+    null,
+  );
+  if (
+    stored &&
+    job.analysis_version === JOB_ANALYSIS_VERSION &&
+    job.job_description_hash === hash
+  ) {
+    await DB.prepare(
+      "UPDATE jobs SET matching_status = 'matching', matching_error = NULL, updated_at = ? WHERE id = ?",
+    )
+      .bind(Date.now(), job.id)
+      .run();
+    return stored;
+  }
   const analysis = analyzeJobStructure(job.jd_text, job.title);
   await DB.prepare(
-    'UPDATE jobs SET structured_jd_json = ?, required_skills_json = ?, preferred_skills_json = ?, job_family = ?, primary_role = ?, role_type = ?, required_architecture_level = ?, critical_requirements_json = ?, important_requirements_json = ?, optional_requirements_json = ?, analysis_version = ?, matching_status = ?, matching_error = NULL, updated_at = ? WHERE id = ?',
+    'UPDATE jobs SET structured_jd_json = ?, required_skills_json = ?, preferred_skills_json = ?, job_family = ?, primary_role = ?, role_type = ?, required_architecture_level = ?, job_description_hash = ?, critical_requirements_json = ?, important_requirements_json = ?, optional_requirements_json = ?, analysis_version = ?, matching_status = ?, matching_error = NULL, updated_at = ? WHERE id = ?',
   )
     .bind(
       JSON.stringify(analysis),
@@ -142,6 +141,7 @@ async function analyzeAndPersistJob(DB: Database, job: JobRow) {
       analysis.primary_role,
       analysis.role_type,
       analysis.required_architecture_level,
+      hash,
       JSON.stringify(analysis.critical_requirements),
       JSON.stringify(analysis.important_requirements),
       JSON.stringify(analysis.optional_requirements),
@@ -160,7 +160,7 @@ export async function matchJobAgainstTalentPool(
   jobId: string,
 ) {
   const job = await DB.prepare(
-    'SELECT id, title, jd_text FROM jobs WHERE id = ? AND organization_id = ? LIMIT 1',
+    'SELECT id, title, jd_text, structured_jd_json, analysis_version, job_description_hash FROM jobs WHERE id = ? AND organization_id = ? LIMIT 1',
   )
     .bind(jobId, organizationId)
     .first<JobRow>();
@@ -176,7 +176,6 @@ export async function matchJobAgainstTalentPool(
   for (const row of rows.results) {
     try {
       const profile = rowToProfile(row);
-      await persistCandidateClassification(DB, row, profile);
       await saveMatch(
         DB,
         row.id,
@@ -218,15 +217,21 @@ export async function matchCandidateAgainstActiveJobs(
   if (!candidate)
     throw new Error('Candidate not found after resume processing.');
   const profile = rowToProfile(candidate);
-  await persistCandidateClassification(DB, candidate, profile);
   const jobs = await DB.prepare(
-    "SELECT id, title, jd_text FROM jobs WHERE organization_id = ? AND status = 'Open'",
+    "SELECT id, title, jd_text, structured_jd_json, analysis_version, job_description_hash FROM jobs WHERE organization_id = ? AND status = 'Open'",
   )
     .bind(organizationId)
     .all<JobRow>();
   let completed = 0;
   for (const job of jobs.results) {
-    const analysis = analyzeJobStructure(job.jd_text, job.title);
+    const storedAnalysis = safeJson<StructuredJobAnalysis | null>(
+      text(job.structured_jd_json),
+      null,
+    );
+    const analysis =
+      storedAnalysis && job.analysis_version === JOB_ANALYSIS_VERSION
+        ? storedAnalysis
+        : await analyzeAndPersistJob(DB, job);
     await saveMatch(
       DB,
       candidate.id,

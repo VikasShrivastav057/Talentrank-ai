@@ -1,4 +1,4 @@
-export const CAREER_CLASSIFIER_VERSION = 'career-domain-v3-role-ownership';
+export const CAREER_CLASSIFIER_VERSION = 'career-dynamic-role-v4';
 
 type DomainDefinition = {
   id: string;
@@ -278,7 +278,142 @@ export type CareerClassification = {
   leadershipLevel: 'individual' | 'team-lead' | 'multi-team' | 'enterprise';
   roleType: 'individual-contributor' | 'technical-lead' | 'architect';
   classificationReasons: string[];
+  specializations: string[];
 };
+
+const SPECIALIZATION_SIGNALS: Array<[string, RegExp]> = [
+  ['MuleSoft', /\b(?:mulesoft|anypoint|cloudhub)\b/i],
+  ['SailPoint IAM', /\b(?:sailpoint|identityiq|identitynow)\b/i],
+  ['ServiceNow', /\bservicenow\b/i],
+  ['SAP SuccessFactors', /\b(?:successfactors|sap hcm)\b/i],
+  ['SAP FICO', /\bsap\b.{0,30}\b(?:fico|fi\/co|finance and controlling)\b/i],
+  ['Oracle Fusion HCM', /\b(?:oracle fusion hcm|oracle cloud hcm)\b/i],
+  [
+    'Workday Integration',
+    /\bworkday\b.{0,50}\b(?:integration|studio|eib|core connector)\b/i,
+  ],
+  ['Snowflake', /\bsnowflake\b/i],
+  ['Databricks', /\bdatabricks\b/i],
+  [
+    'Azure Data',
+    /\bazure\b.{0,50}\b(?:data factory|synapse|data lake|data engineering)\b/i,
+  ],
+  ['Power BI', /\bpower bi\b/i],
+  ['Microsoft Fabric', /\bmicrosoft fabric\b/i],
+  ['Salesforce CPQ', /\b(?:salesforce )?cpq\b/i],
+  ['Salesforce', /\bsalesforce\b/i],
+  ['Azure DevOps', /\bazure devops\b/i],
+  ['AWS', /\baws\b/i],
+  ['Mainframe COBOL', /\b(?:cobol|jcl|cics|mainframe)\b/i],
+  ['Informatica MDM', /\binformatica\b.{0,40}\bmdm\b/i],
+  ['Informatica', /\binformatica\b/i],
+  ['Oracle', /\boracle\b/i],
+];
+
+function discoverSpecializations(text: string) {
+  return SPECIALIZATION_SIGNALS.filter(([, pattern]) => pattern.test(text)).map(
+    ([name]) => name,
+  );
+}
+
+function marketRole(
+  domainId: string,
+  text: string,
+  currentTitle: string,
+  experience: number,
+  ownership: ArchitectureOwnership,
+) {
+  const specializations = discoverSpecializations(text);
+  const specialization = specializations[0] ?? '';
+  const senior =
+    experience >= 7 ||
+    /\b(?:senior|lead|principal|staff)\b/i.test(currentTitle);
+  const prefix =
+    senior &&
+    !/\b(?:senior|lead|principal|manager|director)\b/i.test(specialization)
+      ? 'Senior '
+      : '';
+  const architect = ownership.level >= 4 && ownership.architectStrength >= 75;
+  const recentTitle = currentTitle
+    .replace(/\s+/g, ' ')
+    .replace(/[^a-zA-Z0-9+#./& -]/g, '')
+    .trim();
+  const specificTitle =
+    /\b(?:developer|engineer|architect|consultant|analyst|administrator|dba|manager|scrum master|product owner|tester|scientist)\b/i.test(
+      recentTitle,
+    ) &&
+    !/^(?:senior |lead |principal )?(?:consultant|engineer|developer|architect|analyst)$/i.test(
+      recentTitle,
+    );
+  if (specificTitle) {
+    if (!/\barchitect\b/i.test(recentTitle) || architect) return recentTitle;
+    return recentTitle.replace(
+      /\barchitect\b/i,
+      ownership.level >= 3 ? 'Technical Lead' : 'Engineer',
+    );
+  }
+  const functional =
+    /\b(?:functional|configuration|configured|business process|requirements|workshops?|stakeholders?)\b/i.test(
+      text,
+    );
+  const development =
+    /\b(?:developed|coded|programmed|implemented|apex|cobol|java|spring|api development)\b/i.test(
+      text,
+    );
+  const operations =
+    /\b(?:soc analyst|siem|incident response|security operations|threat monitoring)\b/i.test(
+      text,
+    );
+  if (operations) return senior ? 'Senior SOC Analyst' : 'SOC Analyst';
+  if (architect)
+    return `${specialization || domainLabelRole(domainId)} Architect`.replace(
+      / Architect Architect$/,
+      ' Architect',
+    );
+  if (specialization) {
+    if (/SailPoint IAM/.test(specialization))
+      return `${prefix}${specialization} Engineer`;
+    if (
+      /Azure DevOps/.test(specialization) &&
+      /\b(?:devops|ci\/cd|terraform|kubernetes)\b/i.test(text)
+    )
+      return `${prefix}Azure DevOps Engineer`;
+    if (
+      /AWS/.test(specialization) &&
+      /\b(?:devops|ci\/cd|terraform|kubernetes)\b/i.test(text)
+    )
+      return `${prefix}AWS DevOps Engineer`;
+    if (/Snowflake|Databricks/.test(specialization))
+      return `${prefix}${specialization} Data Engineer`;
+    if (/Azure Data/.test(specialization))
+      return `${prefix}Azure Data Engineer`;
+    if (/Power BI/.test(specialization)) return `${prefix}Power BI Developer`;
+    if (/Mainframe COBOL/.test(specialization))
+      return `${prefix}Mainframe COBOL Developer`;
+    if (
+      /SAP|Oracle Fusion HCM|ServiceNow/.test(specialization) &&
+      functional &&
+      !development
+    )
+      return `${prefix}${specialization} Consultant`;
+    if (/Workday Integration/.test(specialization))
+      return `${prefix}Workday Integration Consultant`;
+    if (/MuleSoft|Informatica/.test(specialization))
+      return `${prefix}${specialization} Developer`;
+    if (/Salesforce CPQ/.test(specialization))
+      return `${prefix}Salesforce CPQ Consultant`;
+    return `${prefix}${specialization} ${development ? 'Developer' : 'Consultant'}`;
+  }
+  return '';
+}
+
+function domainLabelRole(domainId: string) {
+  return (
+    DOMAINS.find((domain) => domain.id === domainId)
+      ?.label.split('/')[0]
+      .trim() ?? 'Technology'
+  );
+}
 
 function countMatches(text: string, pattern: RegExp) {
   const flags = pattern.flags.includes('g')
@@ -556,6 +691,12 @@ function specialtyRoles(
 
 export function classifyCareer(text: string, title = ''): CareerClassification {
   const ownership = analyzeArchitectureOwnership(text, title);
+  const discoveredSpecializations = discoverSpecializations(
+    `${title}\n${text}`,
+  );
+  const titleSpecializations = discoveredSpecializations.filter((value) =>
+    title.toLowerCase().includes(value.split(' ')[0].toLowerCase()),
+  );
   const segments = weightedSegments(text);
   const raw = DOMAINS.map((domain) => {
     const architectTitleWithoutOwnership =
@@ -575,9 +716,31 @@ export function classifyCareer(text: string, title = ''): CareerClassification {
     const architectureScore = domain.architecture
       ? Math.min(18, countMatches(text, domain.architecture) * 3)
       : 0;
+    const specializationBoost =
+      (domain.id === 'integration' &&
+        titleSpecializations.some((value) =>
+          /MuleSoft|Workday Integration|Informatica/.test(value),
+        )) ||
+      (domain.id === 'cybersecurity' &&
+        titleSpecializations.some((value) => /SailPoint IAM/.test(value))) ||
+      (domain.id === 'data_engineering' &&
+        titleSpecializations.some((value) =>
+          /Snowflake|Databricks|Azure Data|Power BI|Microsoft Fabric/.test(
+            value,
+          ),
+        )) ||
+      (domain.id === 'salesforce' &&
+        titleSpecializations.some((value) => /Salesforce/.test(value)))
+        ? 42
+        : 0;
     return {
       domain,
-      raw: titleScore + responsibilityScore + toolScore + architectureScore,
+      raw:
+        titleScore +
+        responsibilityScore +
+        toolScore +
+        architectureScore +
+        specializationBoost,
     };
   }).sort((a, b) => b.raw - a.raw);
   const peak = Math.max(1, raw[0]?.raw ?? 1);
@@ -596,10 +759,12 @@ export function classifyCareer(text: string, title = ''): CareerClassification {
         DOMAINS[2]);
   const primaryStrength = strengths[0]?.score ?? 0;
   const experience = inferredExperience(text);
+  const specializations = discoveredSpecializations;
   const primaryRole =
-    primary.id === 'software_engineering'
+    marketRole(primary.id, text, title, experience, ownership) ||
+    (primary.id === 'software_engineering'
       ? softwareRole(text, title, experience, ownership)
-      : nonSoftwareRole(primary, ownership, title);
+      : nonSoftwareRole(primary, ownership, title));
   const architectureLevel =
     ownership.level >= 4
       ? 'architect'
@@ -665,6 +830,7 @@ export function classifyCareer(text: string, title = ''): CareerClassification {
           ? 'technical-lead'
           : 'individual-contributor',
     classificationReasons: ownership.reasons,
+    specializations,
   };
 }
 

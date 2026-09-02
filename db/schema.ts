@@ -70,6 +70,7 @@ export const candidates = sqliteTable(
     classificationReasonJson: text('classification_reason_json')
       .notNull()
       .default('[]'),
+    specializationJson: text('specialization_json').notNull().default('[]'),
     classificationVersion: text('classification_version'),
     classificationDataJson: text('classification_data_json')
       .notNull()
@@ -81,6 +82,15 @@ export const candidates = sqliteTable(
   },
   (table) => [
     index('idx_candidates_org_status').on(table.organizationId, table.status),
+    index('idx_candidates_org_role').on(
+      table.organizationId,
+      table.primaryRole,
+    ),
+    index('idx_candidates_org_domain_updated').on(
+      table.organizationId,
+      table.primaryDomain,
+      table.updatedAt,
+    ),
     index('idx_candidates_org_title').on(
       table.organizationId,
       table.currentTitle,
@@ -151,6 +161,7 @@ export const jobs = sqliteTable(
     requiredArchitectureLevel: integer('required_architecture_level')
       .notNull()
       .default(0),
+    jobDescriptionHash: text('job_description_hash'),
     criticalRequirementsJson: text('critical_requirements_json')
       .notNull()
       .default('[]'),
@@ -170,6 +181,7 @@ export const jobs = sqliteTable(
   },
   (table) => [
     index('idx_jobs_org_status').on(table.organizationId, table.status),
+    index('idx_jobs_org_updated').on(table.organizationId, table.updatedAt),
   ],
 );
 
@@ -241,6 +253,11 @@ export const candidateJobScores = sqliteTable(
   (table) => [
     uniqueIndex('idx_scores_candidate_job').on(table.candidateId, table.jobId),
     index('idx_scores_job_score').on(table.jobId, table.overallScore),
+    index('idx_scores_job_level_score').on(
+      table.jobId,
+      table.matchLevel,
+      table.overallScore,
+    ),
   ],
 );
 

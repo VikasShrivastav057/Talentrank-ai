@@ -1,3 +1,5 @@
+import type { CareerClassification } from './career-classifier';
+
 export type CandidateProfile = {
   full_name: string;
   email: string | null;
@@ -20,6 +22,7 @@ export type CandidateProfile = {
   evidence: string[];
   resume_text?: string;
   analysis_mode?: 'openai' | 'local';
+  career_classification?: CareerClassification;
 };
 
 export type CandidateScore = {

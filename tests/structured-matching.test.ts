@@ -213,3 +213,26 @@ void test('four-by-four career matrix only promotes aligned professions', () => 
   assert.ok(matrix[1][0] <= 35 && matrix[1][2] <= 35);
   assert.ok(matrix[2][0] <= 35 && matrix[2][1] <= 35 && matrix[2][3] <= 69);
 });
+
+void test('dynamic platform specialization gates otherwise adjacent developers', () => {
+  const muleSoftJd = analyzeJobStructure(
+    'Senior MuleSoft Developer. 6+ years developing Anypoint Platform APIs, CloudHub integrations, API-led connectivity and enterprise middleware services.',
+    'Senior MuleSoft Developer',
+  );
+  const muleSoft = profile(
+    'Integration Consultant',
+    '8 years developed MuleSoft APIs using Anypoint Platform, CloudHub, API-led connectivity and enterprise integration patterns.',
+    8,
+  );
+  const javaOnly = profile('Senior Java Developer', developerResume, 9);
+  const aligned = scoreStructuredCandidate(muleSoft, muleSoftJd);
+  const unrelated = scoreStructuredCandidate(javaOnly, muleSoftJd);
+  assert.ok(
+    aligned.overall_score >= 70,
+    `MuleSoft candidate received ${aligned.overall_score}`,
+  );
+  assert.ok(
+    unrelated.overall_score <= 59,
+    `generic Java candidate received ${unrelated.overall_score}`,
+  );
+});

@@ -10,6 +10,11 @@ export async function GET(request: Request) {
       { status: 401 },
     );
   await ensureCoreTables();
+  const page = Math.max(
+    1,
+    Number(new URL(request.url).searchParams.get('page') ?? 1),
+  );
+  const limit = 50;
   const rows = await getBindings()
     .DB.prepare(
       `SELECT processing.id, processing.job_id, processing.filename, processing.status,
@@ -21,9 +26,9 @@ export async function GET(request: Request) {
        LEFT JOIN candidates ON candidates.id = processing.candidate_id
        LEFT JOIN candidate_resumes resumes ON resumes.candidate_id = processing.candidate_id AND resumes.is_current = 1
        WHERE processing.organization_id = ?
-       ORDER BY processing.created_at DESC LIMIT 100`,
+       ORDER BY processing.created_at DESC LIMIT ? OFFSET ?`,
     )
-    .bind(user.organization_id)
+    .bind(user.organization_id, limit, (page - 1) * limit)
     .all();
   return NextResponse.json({ ok: true, jobs: rows.results });
 }

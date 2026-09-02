@@ -88,7 +88,74 @@ void test('genuine software architect requires repeated cross-system ownership',
   const resume = `Principal Software Architect with 15 years of experience. Defined enterprise-wide target-state architecture and reference architecture across multiple systems. Owned platform architecture decisions, non-functional requirements, technology selection and architecture governance. Established architecture standards and led architecture reviews across multiple application teams. Directed solution architecture roadmaps for scalability, reliability and availability.`;
   const result = classifyCareer(resume, 'Principal Software Architect');
   assert.equal(result.primaryDomainId, 'software_engineering');
-  assert.equal(result.primaryRole, 'Software Architect');
+  assert.match(result.primaryRole, /Software Architect/);
   assert.ok(result.architectureOwnershipLevel >= 4);
   assert.ok(result.architectStrength >= 75);
+});
+
+void test('discovers market-realistic roles beyond the controlled job families', () => {
+  const cases = [
+    [
+      'Consultant',
+      '8 years developed MuleSoft APIs using Anypoint Platform and CloudHub integrations.',
+      /Senior MuleSoft Developer/,
+    ],
+    [
+      'Consultant',
+      '7 years implemented SailPoint IdentityIQ identity governance, access certifications and IAM lifecycle workflows.',
+      /Senior SailPoint IAM Engineer/,
+    ],
+    [
+      'Consultant',
+      '8 years configured SAP SuccessFactors employee central, business processes and stakeholder workshops.',
+      /Senior SAP SuccessFactors Consultant/,
+    ],
+    [
+      'Consultant',
+      '6 years developed ServiceNow ITSM applications, scripts, workflows and integrations.',
+      /ServiceNow Developer/,
+    ],
+    [
+      'Engineer',
+      '7 years built Snowflake data pipelines, ETL models, warehouses and data engineering solutions.',
+      /Senior Snowflake Data Engineer/,
+    ],
+    [
+      'Consultant',
+      '7 years built Workday Studio, EIB and core connector integrations for HCM.',
+      /Senior Workday Integration Consultant/,
+    ],
+    [
+      'Developer',
+      '9 years developed COBOL, JCL and CICS applications on IBM mainframe systems.',
+      /Senior Mainframe COBOL Developer/,
+    ],
+    [
+      'Engineer',
+      '8 years implemented Azure DevOps CI/CD, Terraform, Kubernetes and cloud deployment automation.',
+      /Senior Azure DevOps Engineer/,
+    ],
+    [
+      'Developer',
+      '6 years developed Power BI dashboards, DAX models, reporting and analytics solutions.',
+      /Power BI Developer/,
+    ],
+    [
+      'Analyst',
+      '5 years SOC analyst experience with SIEM monitoring, incident response and threat investigation.',
+      /SOC Analyst/,
+    ],
+    [
+      'Consultant',
+      '8 years configured Oracle Fusion HCM business processes, requirements and stakeholder workshops.',
+      /Senior Oracle Fusion HCM Consultant/,
+    ],
+    [
+      'Consultant',
+      '7 years configured Salesforce CPQ product rules, pricing, quote workflows and stakeholder requirements.',
+      /Senior Salesforce CPQ Consultant/,
+    ],
+  ] as const;
+  for (const [title, resume, expected] of cases)
+    assert.match(classifyCareer(resume, title).primaryRole, expected);
 });

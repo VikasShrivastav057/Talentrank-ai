@@ -7,8 +7,8 @@ import {
 } from './career-classifier.ts';
 import type { CandidateProfile, CandidateScore } from './recruiting.ts';
 
-export const MATCHING_VERSION = 'structured-role-ownership-v4';
-export const JOB_ANALYSIS_VERSION = 'structured-jd-role-ownership-v4';
+export const MATCHING_VERSION = 'dynamic-role-cache-v5';
+export const JOB_ANALYSIS_VERSION = 'dynamic-jd-cache-v5';
 
 type Importance = 'critical' | 'important' | 'optional';
 
@@ -261,6 +261,76 @@ const REQUIREMENTS: RequirementDefinition[] = [
     defaultImportance: 'critical',
     technical: true,
   },
+  {
+    name: 'MuleSoft Anypoint',
+    aliases: /\b(?:mulesoft|anypoint platform|cloudhub)\b/i,
+    domains: ['integration'],
+    defaultImportance: 'critical',
+    technical: true,
+  },
+  {
+    name: 'SailPoint IAM',
+    aliases: /\b(?:sailpoint|identityiq|identitynow)\b/i,
+    domains: ['cybersecurity'],
+    defaultImportance: 'critical',
+    technical: true,
+  },
+  {
+    name: 'ServiceNow',
+    aliases: /\bservicenow\b/i,
+    domains: ['other_technology', 'it_support'],
+    defaultImportance: 'critical',
+    technical: true,
+  },
+  {
+    name: 'SAP SuccessFactors',
+    aliases: /\b(?:successfactors|sap hcm)\b/i,
+    domains: ['other_technology'],
+    defaultImportance: 'critical',
+    technical: true,
+  },
+  {
+    name: 'Oracle Fusion HCM',
+    aliases: /\b(?:oracle fusion hcm|oracle cloud hcm)\b/i,
+    domains: ['other_technology'],
+    defaultImportance: 'critical',
+    technical: true,
+  },
+  {
+    name: 'Workday Integration',
+    aliases: /\bworkday\b.{0,50}\b(?:integration|studio|eib|core connector)\b/i,
+    domains: ['integration', 'other_technology'],
+    defaultImportance: 'critical',
+    technical: true,
+  },
+  {
+    name: 'Snowflake',
+    aliases: /\bsnowflake\b/i,
+    domains: ['data_engineering'],
+    defaultImportance: 'critical',
+    technical: true,
+  },
+  {
+    name: 'Databricks',
+    aliases: /\bdatabricks\b/i,
+    domains: ['data_engineering'],
+    defaultImportance: 'critical',
+    technical: true,
+  },
+  {
+    name: 'Mainframe COBOL',
+    aliases: /\b(?:cobol|jcl|cics|mainframe)\b/i,
+    domains: ['software_engineering'],
+    defaultImportance: 'critical',
+    technical: true,
+  },
+  {
+    name: 'Salesforce CPQ',
+    aliases: /\b(?:salesforce )?cpq\b/i,
+    domains: ['salesforce'],
+    defaultImportance: 'critical',
+    technical: true,
+  },
 ];
 
 export type JobRequirement = {
@@ -509,10 +579,9 @@ export function scoreStructuredCandidate(
       ...(candidate.projects ?? []),
       ...(candidate.evidence ?? []),
     ].join('\n');
-  const candidateClassification = classifyCareer(
-    resume,
-    candidate.current_title,
-  );
+  const candidateClassification =
+    candidate.career_classification ??
+    classifyCareer(resume, candidate.current_title);
   const compatibility = domainCompatibility(
     candidateClassification,
     job.career_classification,
@@ -538,8 +607,25 @@ export function scoreStructuredCandidate(
     candidateClassification.architectureOwnershipLevel -
       job.required_architecture_level,
   );
-  const roleAlignmentScore =
-    candidateClassification.roleType === job.role_type
+  const requiredSpecializations = (
+    job.career_classification.specializations ?? []
+  ).filter((value) =>
+    job.primary_role.toLowerCase().includes(value.split(' ')[0].toLowerCase()),
+  );
+  const candidateSpecializations =
+    candidateClassification.specializations ?? [];
+  const specializationAligned =
+    !requiredSpecializations.length ||
+    requiredSpecializations.some((required) =>
+      candidateSpecializations.some(
+        (candidateValue) =>
+          candidateValue.includes(required) ||
+          required.includes(candidateValue),
+      ),
+    );
+  const roleAlignmentScore = !specializationAligned
+    ? 3
+    : candidateClassification.roleType === job.role_type
       ? 15
       : job.role_type === 'individual-contributor' &&
           candidateClassification.roleType === 'architect'
@@ -585,6 +671,7 @@ export function scoreStructuredCandidate(
     candidateClassification.architectureOwnershipLevel < 4
   )
     overall = Math.min(69, overall);
+  if (!specializationAligned) overall = Math.min(59, overall);
   if (compatibility < 55) overall = Math.min(35, overall);
   else if (compatibility < 70) overall = Math.min(69, overall);
   const matched = unique([
@@ -638,6 +725,11 @@ export function scoreStructuredCandidate(
       candidateClassification.architectureOwnershipLevel < 4
         ? [
             `Architecture ownership is level ${candidateClassification.architectureOwnershipLevel}/5; this role requires repeated cross-system ownership at level 4 or 5.`,
+          ]
+        : []),
+      ...(!specializationAligned
+        ? [
+            `The resume does not demonstrate the job's required specialization: ${requiredSpecializations.join(', ')}.`,
           ]
         : []),
     ],

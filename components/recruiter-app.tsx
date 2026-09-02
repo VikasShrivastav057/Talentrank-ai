@@ -102,6 +102,7 @@ type Candidate = {
   leadershipLevel: string;
   roleType: string;
   classificationReasons: string[];
+  specializations: string[];
   source: string;
   updatedAt: number;
   scoreBreakdown?: Record<string, number> | null;
@@ -256,14 +257,21 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
       .finally(() => setAuthLoading(false));
   }, [router]);
 
-  const refreshCandidates = useCallback(async (jobId: string) => {
-    const response = await fetch(
-      `/api/candidates${jobId ? `?jobId=${encodeURIComponent(jobId)}` : ''}`,
-    );
-    if (!response.ok) return;
-    const data = (await response.json()) as { candidates?: Candidate[] };
-    setCandidateList(data.candidates ?? []);
-  }, []);
+  const refreshCandidates = useCallback(
+    async (jobId: string, filters: Record<string, string> = {}) => {
+      const parameters = new URLSearchParams({ limit: '50', ...filters });
+      if (jobId) parameters.set('jobId', jobId);
+      const response = await fetch(`/api/candidates?${parameters.toString()}`);
+      if (!response.ok) return;
+      const data = (await response.json()) as { candidates?: Candidate[] };
+      setCandidateList(data.candidates ?? []);
+    },
+    [],
+  );
+  const handleTalentFilters = useCallback(
+    (filters: Record<string, string>) => refreshCandidates('', filters),
+    [refreshCandidates],
+  );
 
   const refreshData = useCallback(
     async (preferredJobId = '') => {
@@ -353,6 +361,18 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
   ) {
     setSelectedTab(tab);
     setSelected(candidate);
+    const query = new URLSearchParams({ id: candidate.id });
+    if (view === 'candidates' && activeJobIdRef.current)
+      query.set('jobId', activeJobIdRef.current);
+    void fetch(`/api/candidates?${query.toString()}`)
+      .then(async (response) =>
+        response.ok
+          ? ((await response.json()) as { candidates?: Candidate[] })
+          : null,
+      )
+      .then((data) => {
+        if (data?.candidates?.[0]) setSelected(data.candidates[0]);
+      });
   }
 
   if (authLoading || !user)
@@ -521,6 +541,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
               }
               setDataLoading(false);
             }}
+            onFiltersChange={handleTalentFilters}
           />
         )}
         {view === 'processed' && (
@@ -567,6 +588,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
               'Job created and the complete Talent Pool has been matched automatically.',
             );
             void refreshData(job.id);
+            setTimeout(() => void refreshData(job.id), 1800);
           }}
         />
       )}
@@ -1462,6 +1484,7 @@ function TalentPool({
   activeJob,
   initialMinScore = 0,
   onRerun,
+  onFiltersChange,
 }: {
   candidates: Candidate[];
   onCandidate: (candidate: Candidate) => void;
@@ -1469,6 +1492,7 @@ function TalentPool({
   activeJob?: Job;
   initialMinScore?: number;
   onRerun?: () => Promise<void>;
+  onFiltersChange?: (filters: Record<string, string>) => Promise<void>;
 }) {
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
@@ -1480,6 +1504,7 @@ function TalentPool({
   const [status, setStatus] = useState('');
   const [minimumExperience, setMinimumExperience] = useState(0);
   const [architectureLevel, setArchitectureLevel] = useState(-1);
+  const firstFilterRender = useRef(true);
   const [sort, setSort] = useState<'score' | 'experience' | 'date' | 'name'>(
     activeJob ? 'score' : 'experience',
   );
@@ -1551,6 +1576,39 @@ function TalentPool({
     }),
     [candidates],
   );
+  useEffect(() => {
+    if (activeJob || !onFiltersChange) return;
+    if (firstFilterRender.current) {
+      firstFilterRender.current = false;
+      return;
+    }
+    const timeout = setTimeout(() => {
+      void onFiltersChange({
+        ...(query ? { q: query } : {}),
+        ...(role ? { role } : {}),
+        ...(family ? { family } : {}),
+        ...(location ? { location } : {}),
+        ...(status ? { status } : {}),
+        ...(minimumExperience
+          ? { minExperience: String(minimumExperience) }
+          : {}),
+        ...(architectureLevel >= 0
+          ? { architecture: String(architectureLevel) }
+          : {}),
+      });
+    }, 350);
+    return () => clearTimeout(timeout);
+  }, [
+    activeJob,
+    onFiltersChange,
+    query,
+    role,
+    family,
+    location,
+    status,
+    minimumExperience,
+    architectureLevel,
+  ]);
   function search() {
     setSearching(true);
     setTimeout(() => setSearching(false), 650);
@@ -2171,6 +2229,7 @@ function SettingsView({
     evidence: 10,
   });
   const [saving, setSaving] = useState(false);
+  const [reprocessing, setReprocessing] = useState(false);
   const [intake, setIntake] = useState({
     maxFileSize: 20,
     processingConcurrency: 1,
@@ -2409,6 +2468,35 @@ function SettingsView({
             <Save size={16} />
             {saving ? 'Saving…' : 'Save settings'}
           </button>
+          {user.role === 'admin' && (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={reprocessing}
+              onClick={async () => {
+                setReprocessing(true);
+                const response = await fetch('/api/candidates', {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ action: 'reanalyze-all' }),
+                });
+                const data = (await response.json()) as {
+                  error?: string;
+                  candidates?: number;
+                  jobs?: number;
+                };
+                setReprocessing(false);
+                setNotice(
+                  response.ok
+                    ? `Re-analyzed ${data.candidates ?? 0} candidates and ${data.jobs ?? 0} active jobs.`
+                    : (data.error ?? 'Reprocessing failed.'),
+                );
+              }}
+            >
+              <RefreshCw size={16} />
+              {reprocessing ? 'Reprocessing…' : 'Reprocess stored data'}
+            </button>
+          )}
           <button
             type="button"
             className="secondary-button danger-button"
@@ -2552,7 +2640,24 @@ function CandidateDetail({
           {tab === 'analysis' && (
             <>
               <div className="resume-pane">
-                <ResumeContent candidate={candidate} />
+                <article className="resume-paper">
+                  <div className="resume-top">
+                    <h2>{candidate.name}</h2>
+                    <p>{candidate.primaryRole}</p>
+                    <span>{candidate.title}</span>
+                  </div>
+                  <section>
+                    <h3>Professional summary</h3>
+                    <p>
+                      {candidate.summary ||
+                        'Loading the stored candidate analysis…'}
+                    </p>
+                  </section>
+                  <section>
+                    <h3>Top skills</h3>
+                    <p>{candidate.skills.join(' · ') || 'Loading skills…'}</p>
+                  </section>
+                </article>
               </div>
               <div className="analysis-pane">
                 {candidate.scoreBreakdown ? (
@@ -2612,6 +2717,9 @@ function CandidateDetail({
                     </span>
                     <span>{candidate.seniority}</span>
                     <span>{candidate.leadershipLevel}</span>
+                    {candidate.specializations.map((item) => (
+                      <span key={item}>{item}</span>
+                    ))}
                   </div>
                   <ul>
                     {candidate.classificationReasons.map((reason) => (
