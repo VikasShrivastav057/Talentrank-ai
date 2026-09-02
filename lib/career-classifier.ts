@@ -1,4 +1,4 @@
-export const CAREER_CLASSIFIER_VERSION = 'career-dynamic-role-v5';
+export const CAREER_CLASSIFIER_VERSION = 'career-deep-evidence-v6';
 
 type DomainDefinition = {
   id: string;
@@ -280,6 +280,30 @@ export type CareerClassification = {
   classificationReasons: string[];
   specializations: string[];
   roleStrengths: Record<string, number>;
+  handsOnLevel: 'limited' | 'working' | 'strong' | 'expert';
+  careerDirection: string;
+  professionalSummary: string;
+  domainExperience: Array<{ domain: string; estimatedYears: number }>;
+  skillContexts: Array<{
+    skill: string;
+    estimatedYears: number | null;
+    recency: string;
+    proficiency: string;
+    usageContext: string;
+    evidence: string;
+  }>;
+  employmentHistory: Array<{
+    title: string;
+    company: string;
+    dates: string;
+    responsibilities: string[];
+    technologies: string[];
+    leadership: string[];
+    architecture: string[];
+    handsOn: string[];
+  }>;
+  industries: string[];
+  regulatoryKnowledge: string[];
 };
 
 type SalesforceRoleAnalysis = {
@@ -345,7 +369,7 @@ function analyzeSalesforceRole(
   const leadPattern =
     /\b(?:technical lead|lead developer|led (?:a |the )?(?:salesforce )?development team|mentored developers?|code reviews?|reviewed pull requests?|technical design|solution design)\b/i;
   const architectOwnershipPattern =
-    /\b(?:owned|defined|established|created|governed|approved|directed|led)\b.{0,120}\b(?:enterprise|multi-cloud|cross-system|target-state|reference|integration|security|identity|data|deployment|platform|solution|salesforce)\b.{0,80}\b(?:architecture|architectural design|sharing model|environment strategy|governance|standards|roadmap|patterns?|non-functional requirements?|nfrs?)\b|\b(?:defined|owned|established|created)\b.{0,120}\b(?:salesforce )?(?:security architecture|sharing model|identity architecture|data architecture|environment strategy|platform governance|reference architecture|target-state architecture|architecture standards)\b/i;
+    /\b(?:own(?:ed|s|ing)?|define(?:d|s|ing)?|establish(?:ed|es|ing)?|create(?:d|s|ing)?|govern(?:ed|s|ing)?|approve(?:d|s|ing)?|direct(?:ed|s|ing)?|lead(?:s|ing)?|led)\b.{0,120}\b(?:enterprise|multi-cloud|cross-system|target-state|reference|integration|security|identity|data|deployment|platform|solution|salesforce)\b.{0,80}\b(?:architecture|architectural design|sharing model|environment strategy|governance|standards|roadmap|patterns?|non-functional requirements?|nfrs?)\b|\b(?:define(?:d|s|ing)?|own(?:ed|s|ing)?|establish(?:ed|es|ing)?|create(?:d|s|ing)?)\b.{0,120}\b(?:salesforce )?(?:security architecture|sharing model|identity architecture|data architecture|environment strategy|platform governance|reference architecture|target-state architecture|architecture standards)\b/i;
   const enterprisePattern =
     /\b(?:enterprise(?:-wide)?|multi-cloud|across multiple (?:teams|systems|clouds|applications)|architecture review board|multiple development teams|architecture authority|platform selection|product selection|target-state|reference architecture|non-functional requirements?|nfrs?|scalability|availability|enterprise systems)\b/i;
   const moduleDesignPattern =
@@ -445,7 +469,8 @@ function analyzeSalesforceRole(
     ],
   };
   const senior =
-    experience >= 7 || /\b(?:senior|lead|principal|staff)\b/i.test(currentTitle);
+    experience >= 7 ||
+    /\b(?:senior|lead|principal|staff)\b/i.test(currentTitle);
   const architectAllowed = ownershipLevel >= 4 && architectStrength >= 75;
   let role = 'Salesforce Professional';
   if (architectAllowed) role = 'Salesforce Architect';
@@ -485,8 +510,7 @@ function analyzeSalesforceRole(
     role = 'Salesforce Technical Lead';
   else if (strengths.developer >= 25)
     role = senior ? 'Senior Salesforce Developer' : 'Salesforce Developer';
-  else if (strengths.functionalConsultant >= 30)
-    role = 'Salesforce Consultant';
+  else if (strengths.functionalConsultant >= 30) role = 'Salesforce Consultant';
   return { role, ownership, strengths, reasons: ownership.reasons };
 }
 
@@ -629,7 +653,7 @@ export function analyzeArchitectureOwnership(
   const enterprisePattern =
     /\b(?:enterprise(?:[- ]wide)?|cross[- ]system|across (?:organizational boundaries|multiple systems|teams|applications)|target[- ]state|reference architecture|architecture roadmap|architecture governance|architecture review(?: board)?|architectural principles|architecture standards|technology selection|platform selection|non[- ]functional requirements?|nfrs?|scalability,? reliability|availability architecture|multiple (?:applications|systems|teams)|[3-9]\+ (?:applications|systems|teams))\b/i;
   const ownershipPattern =
-    /\b(?:owned|defined|established|created|governed|set|approved|directed|led)\b.{0,100}\b(?:enterprise|solution|system|application|platform|integration|cloud|security|data|deployment|technical)?\s*architecture|\b(?:established|defined|created)\b.{0,100}\b(?:standards|principles|reference architecture|roadmap|patterns|architecture decisions?)\b/i;
+    /\b(?:own(?:ed|s|ing)?|define(?:d|s|ing)?|establish(?:ed|es|ing)?|create(?:d|s|ing)?|govern(?:ed|s|ing)?|set|approve(?:d|s|ing)?|direct(?:ed|s|ing)?|lead(?:s|ing)?|led)\b.{0,100}\b(?:enterprise|solution|system|application|platform|integration|cloud|security|data|deployment|technical)?\s*architecture|\b(?:establish(?:ed|es|ing)?|define(?:d|s|ing)?|create(?:d|s|ing)?)\b.{0,100}\b(?:standards|principles|reference architecture|roadmap|patterns|architecture decisions?)\b/i;
   const solutionPattern =
     /\b(?:led|owned|defined|designed)\b.{0,90}\b(?:solution design|system design|technical design|integration design|distributed system)\b|\btechnical lead\b/i;
   const componentPattern =
@@ -863,6 +887,188 @@ function specialtyRoles(
   return [...new Set(roles)].slice(0, 3);
 }
 
+const CONTEXTUAL_SKILLS: Array<[string, RegExp]> = [
+  ['Salesforce', /\bsalesforce\b/i],
+  ['Apex', /\bapex\b/i],
+  ['LWC', /\b(?:lwc|lightning web components?)\b/i],
+  ['Aura', /\baura\b/i],
+  ['SOQL', /\bsoql\b/i],
+  ['Java', /\bjava\b/i],
+  ['.NET', /\b(?:\.net|c#|asp\.net)\b/i],
+  ['Python', /\bpython\b/i],
+  ['JavaScript / TypeScript', /\b(?:javascript|typescript)\b/i],
+  ['Selenium', /\bselenium\b/i],
+  ['Playwright', /\bplaywright\b/i],
+  ['API Testing', /\b(?:api testing|postman|rest assured)\b/i],
+  ['AWS', /\baws\b/i],
+  ['Azure', /\bazure\b/i],
+  ['DevOps / CI/CD', /\b(?:devops|ci\/cd|jenkins|copado|gearset)\b/i],
+  ['Snowflake', /\bsnowflake\b/i],
+  ['Databricks', /\bdatabricks\b/i],
+  ['MuleSoft', /\b(?:mulesoft|anypoint|cloudhub)\b/i],
+  ['ServiceNow', /\bservicenow\b/i],
+  ['SailPoint', /\b(?:sailpoint|identityiq|identitynow)\b/i],
+  ['Power BI', /\bpower bi\b/i],
+  ['SQL', /\bsql\b/i],
+];
+
+function textSegments(text: string) {
+  return text
+    .split(/\n+|(?<=[.!?])\s+/)
+    .map((value) => value.replace(/^[•*\-–—\s]+/, '').trim())
+    .filter((value) => value.length > 18);
+}
+
+function extractSkillContexts(text: string) {
+  const segments = textSegments(text);
+  return CONTEXTUAL_SKILLS.flatMap(([skill, pattern]) => {
+    const evidence = segments.filter((segment) => pattern.test(segment));
+    if (!evidence.length) return [];
+    const joined = evidence.join(' ');
+    const yearsMatch = joined.match(
+      new RegExp(
+        `(\\d+(?:\\.\\d+)?)\\+?\\s*years?[^.]{0,70}${pattern.source}|${pattern.source}[^.]{0,70}(\\d+(?:\\.\\d+)?)\\+?\\s*years?`,
+        'i',
+      ),
+    );
+    const years = Number(yearsMatch?.[1] ?? yearsMatch?.[2] ?? 0) || null;
+    const usageContext =
+      /\b(?:test|tested|testing|qa|quality|validation)\b/i.test(joined)
+        ? 'Testing and quality validation'
+        : /\b(?:developed|built|coded|implemented|feature|application)\b/i.test(
+              joined,
+            )
+          ? 'Hands-on development'
+          : /\b(?:configured|administered|permission|workflow|support)\b/i.test(
+                joined,
+              )
+            ? 'Administration and configuration'
+            : /\b(?:architect|governance|reference architecture|target-state)\b/i.test(
+                  joined,
+                )
+              ? 'Architecture and design'
+              : /\b(?:deployed|deployment|ci\/cd|operations)\b/i.test(joined)
+                ? 'Deployment and operations'
+                : 'Professional use';
+    const proficiency =
+      (years ?? 0) >= 7 || evidence.length >= 7
+        ? 'Expert'
+        : (years ?? 0) >= 4 || evidence.length >= 4
+          ? 'Advanced'
+          : evidence.length >= 2
+            ? 'Intermediate'
+            : 'Working knowledge';
+    return [
+      {
+        skill,
+        estimatedYears: years,
+        recency: /\b(?:present|current|currently|latest)\b/i.test(joined)
+          ? 'Current'
+          : 'Not specified',
+        proficiency,
+        usageContext,
+        evidence: evidence[0].slice(0, 260),
+      },
+    ];
+  }).slice(0, 16);
+}
+
+function extractEmploymentHistory(text: string) {
+  const lines = text
+    .split(/\n+/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const datePattern =
+    /\b(?:19|20)\d{2}\b\s*(?:[-–—]|to)\s*(?:present|current|(?:19|20)\d{2})\b/i;
+  return lines
+    .flatMap((line, index) => {
+      const dates = line.match(datePattern)?.[0];
+      if (!dates) return [];
+      const context = lines.slice(index, index + 6);
+      const heading = [lines[index - 1], line].filter(Boolean).join(' | ');
+      const title =
+        heading.match(
+          /\b(?:senior |lead |principal |staff |junior )?(?:[A-Za-z+#.]+\s+){0,4}(?:architect|engineer|developer|analyst|consultant|administrator|manager|director|tester|specialist|scrum master|product owner)\b/i,
+        )?.[0] ?? 'Role not clearly stated';
+      const company =
+        line
+          .replace(datePattern, '')
+          .split(/[|,]/)
+          .map((value) => value.trim())
+          .find(
+            (value) =>
+              value.length > 2 &&
+              !new RegExp(
+                title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+                'i',
+              ).test(value),
+          ) ?? 'Company not clearly stated';
+      const responsibilities = context
+        .slice(1)
+        .filter((value) => value.length > 28)
+        .slice(0, 4);
+      const select = (pattern: RegExp) =>
+        responsibilities.filter((value) => pattern.test(value)).slice(0, 3);
+      return [
+        {
+          title,
+          company,
+          dates,
+          responsibilities,
+          technologies: CONTEXTUAL_SKILLS.filter(([, pattern]) =>
+            pattern.test(context.join(' ')),
+          ).map(([skill]) => skill),
+          leadership: select(/\b(?:led|managed|mentored|guided|team lead)\b/i),
+          architecture: select(
+            /\b(?:owned|defined|established|governed|architecture|target-state|reference architecture)\b/i,
+          ),
+          handsOn: select(
+            /\b(?:developed|built|implemented|coded|tested|configured|deployed|fixed)\b/i,
+          ),
+        },
+      ];
+    })
+    .slice(0, 12);
+}
+
+function extractNamedEvidence(text: string) {
+  const industries: Array<[string, RegExp]> = [
+    ['Healthcare', /\b(?:healthcare|health care|hospital|clinical)\b/i],
+    [
+      'Government / Public Sector',
+      /\b(?:government|federal|state agency|public sector)\b/i,
+    ],
+    [
+      'Banking / Financial Services',
+      /\b(?:banking|financial services|fintech|capital markets)\b/i,
+    ],
+    ['Insurance', /\binsurance\b/i],
+    ['Retail', /\bretail\b/i],
+    ['Telecommunications', /\b(?:telecommunications|telecom)\b/i],
+    ['Manufacturing', /\bmanufacturing\b/i],
+    ['Education', /\b(?:education|university|school district)\b/i],
+  ];
+  const regulations: Array<[string, RegExp]> = [
+    ['HIPAA', /\bhipaa\b/i],
+    ['HITECH', /\bhitech\b/i],
+    ['NIST', /\bnist\b/i],
+    ['FISMA', /\bfisma\b/i],
+    ['FedRAMP', /\bfedramp\b/i],
+    ['SOC 2', /\bsoc\s*2\b/i],
+    ['PCI-DSS', /\bpci(?:-dss| dss)?\b/i],
+    ['GDPR', /\bgdpr\b/i],
+    ['SOX', /\bsox\b/i],
+  ];
+  return {
+    industries: industries
+      .filter(([, pattern]) => pattern.test(text))
+      .map(([name]) => name),
+    regulatoryKnowledge: regulations
+      .filter(([, pattern]) => pattern.test(text))
+      .map(([name]) => name),
+  };
+}
+
 export function classifyCareer(text: string, title = ''): CareerClassification {
   const genericOwnership = analyzeArchitectureOwnership(text, title);
   const discoveredSpecializations = discoverSpecializations(
@@ -988,6 +1194,38 @@ export function classifyCareer(text: string, title = ''): CareerClassification {
       ),
     ),
   );
+  const skillContexts = extractSkillContexts(text);
+  const employmentHistory = extractEmploymentHistory(text);
+  const namedEvidence = extractNamedEvidence(text);
+  const handsOnLevel =
+    ownership.developerStrength >= 80
+      ? 'expert'
+      : ownership.developerStrength >= 50
+        ? 'strong'
+        : ownership.developerStrength >= 20
+          ? 'working'
+          : 'limited';
+  const careerDirection =
+    ownership.level >= 4
+      ? `${primaryRole} with demonstrated cross-system architecture ownership`
+      : ownership.level >= 3
+        ? `${primaryRole} focused on technical leadership and solution delivery`
+        : `${primaryRole} focused on hands-on ${primary.label.split('/')[0].trim()} delivery`;
+  const domainExperience = strengths
+    .filter((item) => item.score >= 25 && experience > 0)
+    .slice(0, 6)
+    .map((item) => ({
+      domain: item.domain,
+      estimatedYears: Math.min(
+        experience,
+        Math.round(experience * (item.score / 100) * 10) / 10,
+      ),
+    }));
+  const professionalSummary = `${primaryRole} with ${experience || 'resume-supported'} years of total experience. The strongest evidence is in ${primary.label}; architecture ownership is level ${ownership.level}/5. ${
+    ownership.level >= 4
+      ? 'Repeated architecture ownership and enterprise scope support an architect-level classification.'
+      : 'The resume supports implementation or technical delivery more strongly than enterprise architecture ownership.'
+  }`;
   return {
     version: CAREER_CLASSIFIER_VERSION,
     primaryDomainId: primary.id,
@@ -1011,11 +1249,18 @@ export function classifyCareer(text: string, title = ''): CareerClassification {
           : 'individual-contributor',
     classificationReasons: salesforceAnalysis?.reasons ?? ownership.reasons,
     specializations,
-    roleStrengths:
-      salesforceAnalysis?.strengths ?? {
-        developer: ownership.developerStrength,
-        architect: ownership.architectStrength,
-      },
+    roleStrengths: salesforceAnalysis?.strengths ?? {
+      developer: ownership.developerStrength,
+      architect: ownership.architectStrength,
+    },
+    handsOnLevel,
+    careerDirection,
+    professionalSummary,
+    domainExperience,
+    skillContexts,
+    employmentHistory,
+    industries: namedEvidence.industries,
+    regulatoryKnowledge: namedEvidence.regulatoryKnowledge,
   };
 }
 

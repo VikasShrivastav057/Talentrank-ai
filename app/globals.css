@@ -22,6 +22,17 @@
 body { margin: 0; background: var(--background); color: var(--foreground); font-family: var(--font-geist-sans), Arial, sans-serif; letter-spacing: 0; }
 button, input { font: inherit; }
 button { cursor: pointer; }
+.evidence-grid { display: grid; gap: 8px; }
+.evidence-grid article { display: grid; gap: 4px; border: 1px solid #dce4df; border-radius: 6px; padding: 11px; }
+.evidence-grid article b { color: #334139; font-size: 10px; }
+.evidence-grid article span { color: #35664f; font-size: 9px; font-weight: 650; }
+.evidence-grid article small { color: var(--muted); font-size: 8px; }
+.evidence-grid article p { margin: 2px 0 0; color: #536059; font-size: 9px; line-height: 1.55; }
+.ai-recommendation { display: grid; grid-template-columns: minmax(220px, .8fr) minmax(280px, 1fr) minmax(240px, 1fr) auto; align-items: center; gap: 16px; margin: 14px 0; padding: 17px; }
+.ai-recommendation h2 { margin: 3px 0 5px; font-size: 15px; }
+.ai-recommendation p { margin: 0; }
+.empty-recommendation { display: block; }
+@media (max-width: 900px) { .ai-recommendation { grid-template-columns: 1fr; align-items: start; } }
 
 .app-shell { min-height: 100vh; display: grid; grid-template-columns: 228px minmax(0,1fr); }
 .sidebar { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; background: var(--sidebar); color: #dfe9e4; padding: 22px 14px 18px; }

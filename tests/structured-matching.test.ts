@@ -236,3 +236,13 @@ void test('dynamic platform specialization gates otherwise adjacent developers',
     `generic Java candidate received ${unrelated.overall_score}`,
   );
 });
+
+void test('job responsibilities override an inflated architect title', () => {
+  const analysis = analyzeJobStructure(
+    `Salesforce Architect. Responsibilities: develop Apex classes, LWC components, triggers, SOQL queries and Flows. Build REST APIs, fix defects, write unit tests and deploy features through CI/CD. Five years of Salesforce development required.`,
+    'Salesforce Architect',
+  );
+  assert.match(analysis.primary_role, /Salesforce Developer/);
+  assert.equal(analysis.role_type, 'individual-contributor');
+  assert.ok(analysis.required_architecture_level <= 2);
+});

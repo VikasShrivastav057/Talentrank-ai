@@ -7,8 +7,8 @@ import {
 } from './career-classifier.ts';
 import type { CandidateProfile, CandidateScore } from './recruiting.ts';
 
-export const MATCHING_VERSION = 'dynamic-role-cache-v5';
-export const JOB_ANALYSIS_VERSION = 'dynamic-jd-cache-v5';
+export const MATCHING_VERSION = 'structured-evidence-v6';
+export const JOB_ANALYSIS_VERSION = 'structured-jd-v6';
 
 type Importance = 'critical' | 'important' | 'optional';
 
@@ -449,12 +449,12 @@ export function analyzeJobStructure(
           .slice(0, 6)
           .map(({ definition }) => definition.name),
       );
-  const explicitlyArchitect = /\barchitect\b/i.test(title);
+  const explicitlyArchitect =
+    classification.roleType === 'architect' &&
+    classification.architectureOwnershipLevel >= 4;
   const requiredArchitectureLevel = explicitlyArchitect
-    ? Math.max(4, architecture.level)
-    : /\b(?:technical lead|solution lead|platform lead)\b/i.test(
-          `${title} ${jd}`,
-        )
+    ? Math.max(4, classification.architectureOwnershipLevel)
+    : classification.roleType === 'technical-lead'
       ? 3
       : Math.min(2, architecture.level);
   return {
@@ -473,13 +473,15 @@ export function analyzeJobStructure(
       classification.primaryRole,
       ...classification.relatedRoles,
     ]),
-    seniority: /\b(?:architect|principal|director|head)\b/i.test(
-      `${title} ${jd}`,
-    )
-      ? 'Architect / Principal'
-      : /\b(?:lead|manager|senior)\b/i.test(`${title} ${jd}`)
-        ? 'Senior / Lead'
-        : 'Professional',
+    seniority:
+      classification.roleType === 'architect' ||
+      classification.seniority === 'principal'
+        ? 'Architect / Principal'
+        : classification.roleType === 'technical-lead' ||
+            classification.seniority === 'lead' ||
+            classification.seniority === 'senior'
+          ? 'Senior / Lead'
+          : 'Professional',
     required_experience: requiredExperience,
     critical_requirements: ensuredCritical,
     important_requirements: important,

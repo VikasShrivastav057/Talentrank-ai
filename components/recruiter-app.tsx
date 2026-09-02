@@ -66,6 +66,15 @@ type Job = {
   updatedAt: number;
   jobFamily?: string;
   primaryRole?: string;
+  roleType?: string;
+  requiredArchitectureLevel?: number;
+  seniority?: string;
+  requiredExperience?: number;
+  technicalRequirements?: string[];
+  industryRequirements?: string[];
+  regulatoryRequirements?: string[];
+  responsibilities?: string[];
+  certifications?: string[];
   criticalRequirements?: string[];
   importantRequirements?: string[];
   optionalRequirements?: string[];
@@ -104,6 +113,30 @@ type Candidate = {
   classificationReasons: string[];
   specializations: string[];
   roleStrengths?: Record<string, number>;
+  handsOnLevel?: string;
+  careerDirection?: string;
+  professionalSummary?: string;
+  domainExperience?: Array<{ domain: string; estimatedYears: number }>;
+  skillContexts?: Array<{
+    skill: string;
+    estimatedYears: number | null;
+    recency: string;
+    proficiency: string;
+    usageContext: string;
+    evidence: string;
+  }>;
+  employmentHistory?: Array<{
+    title: string;
+    company: string;
+    dates: string;
+    responsibilities: string[];
+    technologies: string[];
+    leadership: string[];
+    architecture: string[];
+    handsOn: string[];
+  }>;
+  industries?: string[];
+  regulatoryKnowledge?: string[];
   source: string;
   updatedAt: number;
   scoreBreakdown?: Record<string, number> | null;
@@ -1663,6 +1696,21 @@ function TalentPool({
             <b>{activeJob.matchingStatus || 'Completed'}</b>
           </div>
           <div>
+            <span>Seniority / experience</span>
+            <b>
+              {activeJob.seniority || 'Professional'} ·{' '}
+              {activeJob.requiredExperience || activeJob.minimumExperience || 0}
+              + years
+            </b>
+          </div>
+          <div>
+            <span>Architecture requirement</span>
+            <b>
+              Level {activeJob.requiredArchitectureLevel ?? 0}/5 ·{' '}
+              {activeJob.roleType || 'individual contributor'}
+            </b>
+          </div>
+          <div>
             <span>Critical requirements</span>
             <b>
               {activeJob.criticalRequirements?.join(' · ') || 'Being analyzed'}
@@ -1680,8 +1728,73 @@ function TalentPool({
               {activeJob.optionalRequirements?.join(' · ') || 'None specified'}
             </b>
           </div>
+          <div>
+            <span>Core technologies</span>
+            <b>
+              {activeJob.technicalRequirements?.join(' · ') ||
+                'No technology requirement identified'}
+            </b>
+          </div>
+          <div>
+            <span>Industry / regulatory</span>
+            <b>
+              {[
+                ...(activeJob.industryRequirements ?? []),
+                ...(activeJob.regulatoryRequirements ?? []),
+              ].join(' · ') || 'No specific requirement'}
+            </b>
+          </div>
+          <div>
+            <span>Certifications</span>
+            <b>{activeJob.certifications?.join(' · ') || 'Not required'}</b>
+          </div>
         </section>
       )}
+      {activeJob &&
+        (() => {
+          const recommended = filtered.find(
+            (candidate) =>
+              candidate.score >= 80 &&
+              Number(candidate.domainMatchScore ?? 0) >= 70,
+          );
+          return recommended ? (
+            <section className="ranking-panel ai-recommendation">
+              <div>
+                <p className="eyebrow">AI recommended candidate</p>
+                <h2>{recommended.name}</h2>
+                <p>
+                  {recommended.primaryRole} · {recommended.experience} years ·{' '}
+                  {recommended.score}% job-specific match
+                </p>
+              </div>
+              <div className="role-tags">
+                {recommended.matched.slice(0, 5).map((item) => (
+                  <span key={item}>{item}</span>
+                ))}
+              </div>
+              <p className="recommendation-copy">
+                {recommended.recommendation}
+              </p>
+              <button
+                className="secondary-button"
+                onClick={() => onCandidate(recommended)}
+              >
+                Review evidence
+              </button>
+            </section>
+          ) : (
+            <section className="ranking-panel ai-recommendation empty-recommendation">
+              <h2>
+                No strong matching candidates currently available in the Talent
+                Pool.
+              </h2>
+              <p>
+                Potential or adjacent profiles remain available below for
+                recruiter review.
+              </p>
+            </section>
+          );
+        })()}
       <section className="talent-search">
         <div>
           <Sparkles size={20} />
@@ -2723,8 +2836,7 @@ function CandidateDetail({
                     ))}
                     {Object.entries(candidate.roleStrengths ?? {})
                       .filter(
-                        ([name]) =>
-                          !['developer', 'architect'].includes(name),
+                        ([name]) => !['developer', 'architect'].includes(name),
                       )
                       .map(([name, score]) => (
                         <span key={name}>
@@ -2738,6 +2850,72 @@ function CandidateDetail({
                     ))}
                   </ul>
                 </div>
+                <div className="analysis-section">
+                  <h3>AI professional assessment</h3>
+                  <p className="recommendation-copy">
+                    {candidate.professionalSummary || candidate.summary}
+                  </p>
+                  <div className="role-tags">
+                    <span>Current title: {candidate.title}</span>
+                    <span>AI role: {candidate.primaryRole}</span>
+                    <span>Hands-on level: {candidate.handsOnLevel}</span>
+                  </div>
+                  {candidate.careerDirection && (
+                    <p className="recommendation-copy">
+                      <b>Career direction:</b> {candidate.careerDirection}
+                    </p>
+                  )}
+                  <div className="role-tags">
+                    {(candidate.domainExperience ?? []).map((item) => (
+                      <span key={item.domain}>
+                        {item.domain}: {item.estimatedYears} estimated years
+                      </span>
+                    ))}
+                    {(candidate.industries ?? []).map((item) => (
+                      <span key={item}>{item}</span>
+                    ))}
+                    {(candidate.regulatoryKnowledge ?? []).map((item) => (
+                      <span key={item}>{item}</span>
+                    ))}
+                  </div>
+                </div>
+                {(candidate.skillContexts?.length ?? 0) > 0 && (
+                  <div className="analysis-section">
+                    <h3>Skill proficiency and context</h3>
+                    <div className="evidence-grid">
+                      {candidate.skillContexts?.map((item) => (
+                        <article key={item.skill}>
+                          <b>{item.skill}</b>
+                          <span>
+                            {item.proficiency} · {item.usageContext}
+                          </span>
+                          <small>
+                            {item.estimatedYears
+                              ? `${item.estimatedYears} years · `
+                              : ''}
+                            {item.recency}
+                          </small>
+                          <p>{item.evidence}</p>
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {(candidate.employmentHistory?.length ?? 0) > 0 && (
+                  <div className="analysis-section">
+                    <h3>Experience timeline</h3>
+                    <div className="evidence-grid">
+                      {candidate.employmentHistory?.map((item, index) => (
+                        <article key={`${item.dates}-${index}`}>
+                          <b>{item.title}</b>
+                          <span>{item.company}</span>
+                          <small>{item.dates}</small>
+                          <p>{item.responsibilities.join(' ')}</p>
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <AnalysisList
                   title="Matched requirements"
                   tone="match"

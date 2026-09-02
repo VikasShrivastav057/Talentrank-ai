@@ -64,40 +64,59 @@ export async function GET(request: Request) {
     await seedDefaultJob(user.organization_id);
     const DB = getBindings().DB;
     const rows = await DB.prepare(
-      `SELECT jobs.id, jobs.title, jobs.client, jobs.location, jobs.employment_type, jobs.minimum_experience, jobs.required_skills_json, jobs.preferred_skills_json, jobs.job_family, jobs.primary_role, jobs.critical_requirements_json, jobs.important_requirements_json, jobs.optional_requirements_json, jobs.matching_status, jobs.matching_error, jobs.last_matched_at, jobs.status, jobs.updated_at, COUNT(DISTINCT CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.domain_match_score >= 55 AND candidate_job_scores.overall_score >= 60 THEN candidate_job_scores.candidate_id END) AS applicants, SUM(CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.overall_score >= 80 AND candidate_job_scores.domain_match_score >= 70 THEN 1 ELSE 0 END) AS strong_matches FROM jobs LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id LEFT JOIN candidates ON candidates.id = candidate_job_scores.candidate_id AND candidates.organization_id = jobs.organization_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC LIMIT 50`,
+      `SELECT jobs.id, jobs.title, jobs.client, jobs.location, jobs.employment_type, jobs.minimum_experience, jobs.required_skills_json, jobs.preferred_skills_json, jobs.structured_jd_json, jobs.job_family, jobs.primary_role, jobs.role_type, jobs.required_architecture_level, jobs.analysis_version, jobs.critical_requirements_json, jobs.important_requirements_json, jobs.optional_requirements_json, jobs.matching_status, jobs.matching_error, jobs.last_matched_at, jobs.status, jobs.updated_at, COUNT(DISTINCT CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.domain_match_score >= 55 AND candidate_job_scores.overall_score >= 60 THEN candidate_job_scores.candidate_id END) AS applicants, SUM(CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.overall_score >= 80 AND candidate_job_scores.domain_match_score >= 70 THEN 1 ELSE 0 END) AS strong_matches FROM jobs LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id LEFT JOIN candidates ON candidates.id = candidate_job_scores.candidate_id AND candidates.organization_id = jobs.organization_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC LIMIT 50`,
     )
       .bind(user.organization_id)
       .all<Record<string, unknown>>();
-    const jobs = rows.results.map((row) => ({
-      id: row.id,
-      title: row.title,
-      client: row.client ?? '',
-      location: row.location ?? '',
-      employmentType: row.employment_type ?? '',
-      minimumExperience: Number(row.minimum_experience ?? 0),
-      requiredSkills: JSON.parse(
-        typeof row.required_skills_json === 'string'
-          ? row.required_skills_json
-          : '[]',
-      ),
-      preferredSkills: JSON.parse(
-        typeof row.preferred_skills_json === 'string'
-          ? row.preferred_skills_json
-          : '[]',
-      ),
-      jobFamily: row.job_family ?? '',
-      primaryRole: row.primary_role ?? '',
-      criticalRequirements: safeJson(row.critical_requirements_json, []),
-      importantRequirements: safeJson(row.important_requirements_json, []),
-      optionalRequirements: safeJson(row.optional_requirements_json, []),
-      matchingStatus: row.matching_status ?? 'pending',
-      matchingError: row.matching_error ?? null,
-      lastMatchedAt: Number(row.last_matched_at ?? 0),
-      applicants: Number(row.applicants ?? 0),
-      strongMatches: Number(row.strong_matches ?? 0),
-      status: row.status,
-      updatedAt: Number(row.updated_at),
-    }));
+    const jobs = rows.results.map((row) => {
+      const analysis = safeJson<Record<string, unknown>>(
+        row.structured_jd_json,
+        {},
+      );
+      return {
+        id: row.id,
+        title: row.title,
+        client: row.client ?? '',
+        location: row.location ?? '',
+        employmentType: row.employment_type ?? '',
+        minimumExperience: Number(row.minimum_experience ?? 0),
+        requiredSkills: JSON.parse(
+          typeof row.required_skills_json === 'string'
+            ? row.required_skills_json
+            : '[]',
+        ),
+        preferredSkills: JSON.parse(
+          typeof row.preferred_skills_json === 'string'
+            ? row.preferred_skills_json
+            : '[]',
+        ),
+        jobFamily: row.job_family ?? '',
+        primaryRole: row.primary_role ?? '',
+        roleType: row.role_type ?? analysis.role_type ?? '',
+        requiredArchitectureLevel: Number(
+          row.required_architecture_level ??
+            analysis.required_architecture_level ??
+            0,
+        ),
+        seniority: analysis.seniority ?? '',
+        requiredExperience: Number(analysis.required_experience ?? 0),
+        technicalRequirements: analysis.technical_requirements ?? [],
+        industryRequirements: analysis.industry_requirements ?? [],
+        regulatoryRequirements: analysis.regulatory_requirements ?? [],
+        responsibilities: analysis.responsibilities ?? [],
+        certifications: analysis.certifications ?? [],
+        criticalRequirements: safeJson(row.critical_requirements_json, []),
+        importantRequirements: safeJson(row.important_requirements_json, []),
+        optionalRequirements: safeJson(row.optional_requirements_json, []),
+        matchingStatus: row.matching_status ?? 'pending',
+        matchingError: row.matching_error ?? null,
+        lastMatchedAt: Number(row.last_matched_at ?? 0),
+        applicants: Number(row.applicants ?? 0),
+        strongMatches: Number(row.strong_matches ?? 0),
+        status: row.status,
+        updatedAt: Number(row.updated_at),
+      };
+    });
     return NextResponse.json({ ok: true, jobs });
   } catch (error) {
     return NextResponse.json(

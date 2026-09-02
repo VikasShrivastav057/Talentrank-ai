@@ -15,7 +15,10 @@ import {
   matchCandidateAgainstActiveJobs,
   matchJobAgainstTalentPool,
 } from '@/lib/matching-engine';
+import { JOB_ANALYSIS_VERSION } from '@/lib/job-intelligence';
 import { getRequestExecutionContext } from 'vinext/shims/request-context';
+
+const maintenanceTasks = new Map<string, Promise<void>>();
 
 export async function GET(request: Request) {
   const user = await getSessionUser(request);
@@ -27,10 +30,7 @@ export async function GET(request: Request) {
   try {
     await ensureCoreTables();
     const { DB } = getBindings();
-    const refreshTask = refreshStaleSalesforceCandidates(
-      DB,
-      user.organization_id,
-    );
+    const refreshTask = scheduleStaleAnalysisRefresh(DB, user.organization_id);
     const context = getRequestExecutionContext();
     if (context) context.waitUntil(refreshTask);
     else await refreshTask;
@@ -224,6 +224,15 @@ export async function GET(request: Request) {
           classificationReasons: classification.classificationReasons ?? [],
           specializations: classification.specializations ?? [],
           roleStrengths: classification.roleStrengths ?? {},
+          handsOnLevel: classification.handsOnLevel ?? 'limited',
+          careerDirection: classification.careerDirection ?? '',
+          professionalSummary:
+            classification.professionalSummary ?? row.ai_summary ?? '',
+          domainExperience: classification.domainExperience ?? [],
+          skillContexts: classification.skillContexts ?? [],
+          employmentHistory: classification.employmentHistory ?? [],
+          industries: classification.industries ?? [],
+          regulatoryKnowledge: classification.regulatoryKnowledge ?? [],
           source: row.source,
           bestFit: [
             classification.primaryRole,
@@ -471,8 +480,9 @@ async function persistClassification(
 ) {
   await DB.batch([
     DB.prepare(
-      'UPDATE candidates SET primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, architecture_ownership_level = ?, primary_role_confidence = ?, developer_strength = ?, architect_strength = ?, seniority = ?, leadership_level = ?, classification_reason_json = ?, specialization_json = ?, classification_version = ?, classification_data_json = ?, updated_at = ? WHERE id = ?',
+      'UPDATE candidates SET ai_summary = ?, primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, architecture_ownership_level = ?, primary_role_confidence = ?, developer_strength = ?, architect_strength = ?, seniority = ?, leadership_level = ?, classification_reason_json = ?, specialization_json = ?, classification_version = ?, classification_data_json = ?, updated_at = ? WHERE id = ?',
     ).bind(
+      classification.professionalSummary,
       classification.primaryRole,
       classification.primaryDomain,
       JSON.stringify(classification.relatedRoles),
@@ -516,7 +526,20 @@ async function persistClassification(
       .run();
 }
 
-async function refreshStaleSalesforceCandidates(
+function scheduleStaleAnalysisRefresh(
+  DB: ReturnType<typeof getBindings>['DB'],
+  organizationId: string,
+) {
+  const existing = maintenanceTasks.get(organizationId);
+  if (existing) return existing;
+  const task = refreshStaleAnalyses(DB, organizationId).finally(() =>
+    maintenanceTasks.delete(organizationId),
+  );
+  maintenanceTasks.set(organizationId, task);
+  return task;
+}
+
+async function refreshStaleAnalyses(
   DB: ReturnType<typeof getBindings>['DB'],
   organizationId: string,
 ) {
@@ -528,14 +551,7 @@ async function refreshStaleSalesforceCandidates(
       AND candidate_resumes.is_current = 1
      WHERE candidates.organization_id = ?
        AND COALESCE(candidates.classification_version, '') <> ?
-       AND (
-         candidates.current_title LIKE '%Salesforce%'
-         OR candidates.primary_role LIKE '%Salesforce%'
-         OR candidates.primary_domain LIKE '%Salesforce%'
-         OR candidates.specialization_json LIKE '%Salesforce%'
-         OR candidate_resumes.resume_text LIKE '%Salesforce%'
-       )
-     LIMIT 100`,
+     LIMIT 250`,
   )
     .bind(organizationId, CAREER_CLASSIFIER_VERSION)
     .all<Record<string, unknown>>();
@@ -546,8 +562,14 @@ async function refreshStaleSalesforceCandidates(
       textValue(row.current_title, 'Candidate'),
     );
     await persistClassification(DB, candidateId, classification);
-    await matchCandidateAgainstActiveJobs(DB, organizationId, candidateId);
   });
+  const jobs = await DB.prepare(
+    "SELECT id FROM jobs WHERE organization_id = ? AND status = 'Open' AND (? > 0 OR COALESCE(analysis_version, '') <> ?)",
+  )
+    .bind(organizationId, stale.results.length, JOB_ANALYSIS_VERSION)
+    .all<{ id: string }>();
+  for (const job of jobs.results)
+    await matchJobAgainstTalentPool(DB, organizationId, job.id);
 }
 
 export async function PATCH(request: Request) {
