@@ -1203,15 +1203,6 @@ function Jobs({
           <article
             className="job-card"
             key={job.id}
-            role="link"
-            tabIndex={0}
-            onClick={() => onReviewRanking(job.id, false)}
-            onKeyDown={(event) => {
-              if (event.currentTarget === event.target && (event.key === 'Enter' || event.key === ' ')) {
-                event.preventDefault();
-                onReviewRanking(job.id, false);
-              }
-            }}
           >
             <div className="job-card-top">
               <span className="job-icon">
@@ -1236,7 +1227,6 @@ function Jobs({
                   <div
                     className="job-menu-popover"
                     role="menu"
-                    onClick={(event) => event.stopPropagation()}
                   >
                     <button role="menuitem" onClick={() => onReviewRanking(job.id, false)}>
                       View job

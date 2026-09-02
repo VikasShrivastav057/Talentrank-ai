@@ -150,7 +150,31 @@ export function analyzeProfessionalFunction(
       score: Math.min(100, titleScore + recentTitleScore + evidence.length * 13),
     };
   }).sort((a, b) => b.score - a.score);
-  const winner = raw[0];
+  const titlePriority: Array<[ProfessionalFunction, RegExp]> = [
+    [
+      'QUALITY_ENGINEERING',
+      /\b(?:qa|quality assurance|quality engineer|software test(?:er| engineer| analyst| lead| manager)|test lead)\b/i,
+    ],
+    [
+      'TEST_AUTOMATION',
+      /\b(?:sdet|test automation|automation test(?:er| engineer| lead)|qa automation)\b/i,
+    ],
+    [
+      'SECURITY',
+      /\b(?:security|cybersecurity|iam|identity)\s+(?:architect|engineer|analyst|consultant|lead|specialist)\b/i,
+    ],
+    ['DATA_ENGINEERING', /\b(?:data|analytics|etl)\s+(?:engineer|architect|developer)\b/i],
+    ['BUSINESS_ANALYSIS', /\b(?:business|systems|functional)\s+analyst\b/i],
+    ['ADMINISTRATION', /\b(?:salesforce|system|platform|database)\s+admin(?:istrator)?\b/i],
+    ['FUNCTIONAL_CONSULTING', /\b(?:functional|cpq|salesforce)\s+consultant\b/i],
+    [
+      'SOFTWARE_DEVELOPMENT',
+      /\b(?:software|application|salesforce|java|\.net|web|full[- ]?stack|front[- ]?end|back[- ]?end)\s+(?:engineer|developer)|\bdeveloper\b/i,
+    ],
+  ];
+  const titlePrimary = titlePriority.find(([, pattern]) => pattern.test(title))?.[0];
+  const winner =
+    raw.find((item) => item.definition.id === titlePrimary) ?? raw[0];
   const primary = winner?.score ? winner.definition.id : 'OTHER';
   const runnerUp = raw[1]?.score ?? 0;
   const confidence = winner?.score

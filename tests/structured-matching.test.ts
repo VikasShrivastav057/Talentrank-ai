@@ -71,6 +71,7 @@ Principal Software Architect. 12+ years required. Own enterprise-wide target-sta
 void test('real Security Architect JD extracts profession-first critical requirements', () => {
   const analysis = analyzeJobStructure(securityJd, 'Data Security Architect');
   assert.equal(analysis.career_classification.primaryDomainId, 'cybersecurity');
+  assert.equal(analysis.professional_function.primary, 'SECURITY');
   assert.ok(analysis.critical_requirements.includes('Security Architecture'));
   assert.ok(analysis.critical_requirements.includes('RBAC'));
   assert.ok(analysis.critical_requirements.includes('IAM'));
@@ -84,6 +85,7 @@ void test('Security Architect scores highly for aligned security JD without opti
     analyzeJobStructure(securityJd, 'Data Security Architect'),
   );
   assert.ok(result.domain_match_score! >= 85);
+  assert.ok(result.professional_function_match! >= 95);
   assert.ok(result.overall_score >= 80, `received ${result.overall_score}`);
   assert.ok(result.matched_skills.includes('RBAC'));
   assert.equal(
