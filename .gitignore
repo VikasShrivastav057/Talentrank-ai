@@ -39,3 +39,10 @@ next-env.d.ts
 /work/
 *.tsbuildinfo
 /.npm-cache/
+
+# Codex temporary files
+.sites-stage-*
+talentrank-*.tar.gz
+.env
+.env.local
+.env.*.local
