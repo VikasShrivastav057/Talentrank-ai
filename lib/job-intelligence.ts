@@ -13,8 +13,8 @@ import {
   type ProfessionalFunctionAnalysis,
 } from './professional-function.ts';
 
-export const MATCHING_VERSION = 'function-gated-v7';
-export const JOB_ANALYSIS_VERSION = 'function-aware-jd-v7';
+export const MATCHING_VERSION = 'function-gated-v8';
+export const JOB_ANALYSIS_VERSION = 'function-aware-jd-v8';
 
 type Importance = 'critical' | 'important' | 'optional';
 
