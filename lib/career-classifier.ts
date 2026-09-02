@@ -1,4 +1,4 @@
-export const CAREER_CLASSIFIER_VERSION = 'career-deep-evidence-v6';
+export const CAREER_CLASSIFIER_VERSION = 'career-authoritative-role-v7';
 
 type DomainDefinition = {
   id: string;
@@ -266,6 +266,7 @@ export type CareerClassification = {
   primaryDomainId: string;
   primaryDomain: string;
   primaryRole: string;
+  roleCluster: string;
   relatedRoles: string[];
   domainStrengths: Array<{ domainId: string; domain: string; score: number }>;
   architectureLevel: 'architect' | 'lead' | 'practitioner';
@@ -1226,11 +1227,28 @@ export function classifyCareer(text: string, title = ''): CareerClassification {
       ? 'Repeated architecture ownership and enterprise scope support an architect-level classification.'
       : 'The resume supports implementation or technical delivery more strongly than enterprise architecture ownership.'
   }`;
+  const roleCluster =
+    primary.id === 'salesforce'
+      ? /QA|Test/i.test(primaryRole)
+        ? 'Salesforce Quality Engineering'
+        : /Business Analyst/i.test(primaryRole)
+          ? 'Salesforce Business Analysis'
+          : /Administrator/i.test(primaryRole)
+            ? 'Salesforce Administration'
+            : /Architect/i.test(primaryRole)
+              ? 'Salesforce Architecture'
+              : /Lead/i.test(primaryRole)
+                ? 'Salesforce Technical Leadership'
+                : /Developer/i.test(primaryRole)
+                  ? 'Salesforce Development'
+                  : 'Salesforce Consulting'
+      : `${primary.label} ${ownership.level >= 4 ? 'Architecture' : ownership.level >= 3 ? 'Technical Leadership' : 'Delivery'}`;
   return {
     version: CAREER_CLASSIFIER_VERSION,
     primaryDomainId: primary.id,
     primaryDomain: primary.label,
     primaryRole,
+    roleCluster,
     relatedRoles: specialtyRoles(primary.id, text, primaryRole, ownership),
     domainStrengths: strengths.slice(0, 6),
     architectureLevel,

@@ -100,6 +100,7 @@ Built REST APIs and implemented integrations with external applications. Fixed b
   const result = classifyCareer(resume, 'Senior Salesforce Developer');
   assert.equal(result.primaryDomainId, 'salesforce');
   assert.equal(result.primaryRole, 'Senior Salesforce Developer');
+  assert.equal(result.roleCluster, 'Salesforce Development');
   assert.ok(result.architectureOwnershipLevel <= 2);
   assert.ok(result.developerStrength > result.architectStrength);
   assert.ok(!result.relatedRoles.some((role) => /Architect/.test(role)));
@@ -111,6 +112,7 @@ Led the Salesforce development team and performed code reviews. Mentored develop
 Developed features, fixed production defects and managed CI/CD deployments.`;
   const result = classifyCareer(resume, 'Senior Salesforce Developer');
   assert.equal(result.primaryRole, 'Salesforce Technical Lead');
+  assert.equal(result.roleCluster, 'Salesforce Technical Leadership');
   assert.equal(result.architectureOwnershipLevel, 3);
   assert.ok(!/Architect/.test(result.primaryRole));
 });
@@ -124,6 +126,7 @@ Created the target-state architecture roadmap and led multiple development teams
   const result = classifyCareer(resume, 'Salesforce Technical Architect');
   assert.equal(result.primaryDomainId, 'salesforce');
   assert.equal(result.primaryRole, 'Salesforce Architect');
+  assert.equal(result.roleCluster, 'Salesforce Architecture');
   assert.ok(result.architectureOwnershipLevel >= 4);
   assert.ok(result.architectStrength >= 75);
 });

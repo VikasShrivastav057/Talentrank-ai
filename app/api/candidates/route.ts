@@ -20,6 +20,9 @@ import { getRequestExecutionContext } from 'vinext/shims/request-context';
 
 const maintenanceTasks = new Map<string, Promise<void>>();
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 export async function GET(request: Request) {
   const user = await getSessionUser(request);
   if (!user)
@@ -221,6 +224,7 @@ export async function GET(request: Request) {
           seniority: classification.seniority,
           leadershipLevel: classification.leadershipLevel,
           roleType: classification.roleType,
+          roleCluster: classification.roleCluster,
           classificationReasons: classification.classificationReasons ?? [],
           specializations: classification.specializations ?? [],
           roleStrengths: classification.roleStrengths ?? {},
@@ -352,7 +356,7 @@ async function listCandidates(
   const where = conditions.join(' AND ');
   const [rows, count] = await Promise.all([
     DB.prepare(
-      `SELECT candidates.id, candidates.full_name, candidates.current_title, candidates.current_company, candidates.location, candidates.email, candidates.phone, candidates.total_experience, candidates.relevant_experience, candidates.skills_json, candidates.primary_role, candidates.primary_domain, candidates.related_roles_json, candidates.domain_strengths_json, candidates.architecture_level, candidates.architecture_ownership_level, candidates.primary_role_confidence, candidates.developer_strength, candidates.architect_strength, candidates.seniority, candidates.leadership_level, candidates.specialization_json, candidates.classification_reason_json, candidates.status, candidates.source, candidates.updated_at, scores.overall_score, scores.domain_match_score, scores.match_level, scores.detailed_breakdown_json FROM candidates ${join} WHERE ${where} ORDER BY ${jobId ? 'scores.overall_score DESC,' : ''} candidates.updated_at DESC LIMIT ? OFFSET ?`,
+      `SELECT candidates.id, candidates.full_name, candidates.current_title, candidates.current_company, candidates.location, candidates.email, candidates.phone, candidates.total_experience, candidates.relevant_experience, candidates.skills_json, candidates.primary_role, candidates.primary_domain, candidates.related_roles_json, candidates.domain_strengths_json, candidates.architecture_level, candidates.architecture_ownership_level, candidates.primary_role_confidence, candidates.developer_strength, candidates.architect_strength, candidates.seniority, candidates.leadership_level, candidates.specialization_json, candidates.classification_reason_json, candidates.classification_data_json, candidates.status, candidates.source, candidates.updated_at, scores.overall_score, scores.domain_match_score, scores.match_level, scores.detailed_breakdown_json FROM candidates ${join} WHERE ${where} ORDER BY ${jobId ? 'scores.overall_score DESC,' : ''} candidates.updated_at DESC LIMIT ? OFFSET ?`,
     )
       .bind(...bindings, limit, offset)
       .all<Record<string, unknown>>(),
@@ -364,6 +368,10 @@ async function listCandidates(
   ]);
   const candidates = rows.results.map((row) => {
     const name = textValue(row.full_name, 'Candidate');
+    const classificationData = safeJson<Partial<CareerClassification>>(
+      row.classification_data_json,
+      {},
+    );
     const classificationReasons = safeJson<string[]>(
       row.classification_reason_json,
       [],
@@ -412,6 +420,7 @@ async function listCandidates(
           : Number(row.architecture_ownership_level ?? 0) >= 3
             ? 'technical-lead'
             : 'individual-contributor',
+      roleCluster: classificationData.roleCluster ?? '',
       classificationReasons,
       specializations: safeJson(row.specialization_json, []),
       source: row.source,
@@ -593,16 +602,82 @@ export async function PATCH(request: Request) {
     const { DB, FILES } = getBindings();
     if (body.action === 'reanalyze-all') {
       const candidates = await DB.prepare(
-        'SELECT candidates.*, candidate_resumes.resume_text FROM candidates LEFT JOIN candidate_resumes ON candidate_resumes.candidate_id = candidates.id AND candidate_resumes.is_current = 1 WHERE candidates.organization_id = ?',
+        `SELECT candidates.*,
+                candidate_resumes.id AS current_resume_id,
+                candidate_resumes.original_filename AS current_resume_filename,
+                candidate_resumes.storage_path AS current_resume_storage_path,
+                candidate_resumes.content_type AS current_resume_content_type,
+                candidate_resumes.resume_text AS current_resume_text
+         FROM candidates
+         LEFT JOIN candidate_resumes
+           ON candidate_resumes.candidate_id = candidates.id
+          AND candidate_resumes.is_current = 1
+         WHERE candidates.organization_id = ?`,
       )
         .bind(user.organization_id)
         .all<Record<string, unknown>>();
-      await mapWithConcurrency(candidates.results, 4, async (row) => {
+      const changes = await mapWithConcurrency(candidates.results, 2, async (row) => {
+        const beforeRole = textValue(row.primary_role, 'Not classified');
+        const resume = row.current_resume_id
+          ? {
+              id: row.current_resume_id,
+              original_filename: row.current_resume_filename,
+              storage_path: row.current_resume_storage_path,
+              content_type: row.current_resume_content_type,
+              resume_text: row.current_resume_text,
+            }
+          : undefined;
+        const refreshed = await repairStoredProfile(DB, FILES, row, resume);
+        const profile = refreshed ?? profileFromRow(row, resume);
         const classification = classifyCareer(
-          textValue(row.resume_text),
-          textValue(row.current_title, 'Candidate'),
+          profile.resume_text ?? profile.summary,
+          profile.current_title,
         );
-        await persistClassification(DB, textValue(row.id), classification);
+        const candidateId = textValue(row.id);
+        await persistClassification(DB, candidateId, classification);
+        const saved = await DB.prepare(
+          'SELECT primary_role, classification_version FROM candidates WHERE id = ? AND organization_id = ? LIMIT 1',
+        )
+          .bind(candidateId, user.organization_id)
+          .first<{ primary_role: string; classification_version: string }>();
+        if (
+          saved?.primary_role !== classification.primaryRole ||
+          saved.classification_version !== CAREER_CLASSIFIER_VERSION
+        )
+          throw new Error(
+            `Role verification failed for ${textValue(row.full_name, candidateId)}.`,
+          );
+        const change = {
+          candidateId,
+          candidateName: textValue(row.full_name, 'Candidate'),
+          currentTitle: profile.current_title,
+          beforeRole,
+          afterRole: saved.primary_role,
+          roleCluster: classification.roleCluster,
+          changed: beforeRole !== saved.primary_role,
+        };
+        await DB.prepare(
+          'INSERT INTO audit_logs (id, organization_id, user_id, action, entity_type, entity_id, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+          .bind(
+            createId('audit'),
+            user.organization_id,
+            user.id,
+            'candidate_role_reanalyzed',
+            'candidate',
+            candidateId,
+            JSON.stringify({
+              ...change,
+              aiRole: classification.primaryRole,
+              databaseRole: saved.primary_role,
+              apiRole: saved.primary_role,
+              talentPoolRole: saved.primary_role,
+              classificationVersion: CAREER_CLASSIFIER_VERSION,
+            }),
+            Date.now(),
+          )
+          .run();
+        return change;
       });
       const jobs = await DB.prepare(
         "SELECT id FROM jobs WHERE organization_id = ? AND status = 'Open'",
@@ -615,6 +690,9 @@ export async function PATCH(request: Request) {
         ok: true,
         candidates: candidates.results.length,
         jobs: jobs.results.length,
+        changed: changes.filter((change) => change.changed).length,
+        changes: changes.filter((change) => change.changed),
+        classificationVersion: CAREER_CLASSIFIER_VERSION,
       });
     }
     if (!body.candidateId || body.action !== 'reanalyze')
@@ -648,13 +726,48 @@ export async function PATCH(request: Request) {
       profile.resume_text ?? profile.summary,
       profile.current_title,
     );
+    const beforeRole = textValue(row.primary_role, 'Not classified');
     await persistClassification(DB, body.candidateId, classification);
+    const saved = await DB.prepare(
+      'SELECT primary_role, classification_version FROM candidates WHERE id = ? AND organization_id = ? LIMIT 1',
+    )
+      .bind(body.candidateId, user.organization_id)
+      .first<{ primary_role: string; classification_version: string }>();
+    if (
+      saved?.primary_role !== classification.primaryRole ||
+      saved.classification_version !== CAREER_CLASSIFIER_VERSION
+    )
+      throw new Error('The updated professional role could not be verified.');
     await matchCandidateAgainstActiveJobs(
       DB,
       user.organization_id,
       body.candidateId,
     );
-    return NextResponse.json({ ok: true, classification });
+    const trace = {
+      candidateName: textValue(row.full_name, 'Candidate'),
+      currentTitle: profile.current_title,
+      beforeRole,
+      aiRole: classification.primaryRole,
+      databaseRole: saved.primary_role,
+      apiRole: saved.primary_role,
+      talentPoolRole: saved.primary_role,
+      classificationVersion: CAREER_CLASSIFIER_VERSION,
+    };
+    await DB.prepare(
+      'INSERT INTO audit_logs (id, organization_id, user_id, action, entity_type, entity_id, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+      .bind(
+        createId('audit'),
+        user.organization_id,
+        user.id,
+        'candidate_role_reanalyzed',
+        'candidate',
+        body.candidateId,
+        JSON.stringify(trace),
+        Date.now(),
+      )
+      .run();
+    return NextResponse.json({ ok: true, classification, trace });
   } catch (error) {
     return NextResponse.json(
       {

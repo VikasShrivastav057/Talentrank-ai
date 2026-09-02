@@ -110,6 +110,7 @@ type Candidate = {
   seniority: string;
   leadershipLevel: string;
   roleType: string;
+  roleCluster?: string;
   classificationReasons: string[];
   specializations: string[];
   roleStrengths?: Record<string, number>;
@@ -2588,6 +2589,12 @@ function SettingsView({
               className="secondary-button"
               disabled={reprocessing}
               onClick={async () => {
+                if (
+                  !window.confirm(
+                    'Re-analyze every stored resume, update professional roles, and recalculate all active-job matches?',
+                  )
+                )
+                  return;
                 setReprocessing(true);
                 const response = await fetch('/api/candidates', {
                   method: 'PATCH',
@@ -2598,17 +2605,30 @@ function SettingsView({
                   error?: string;
                   candidates?: number;
                   jobs?: number;
+                  changed?: number;
+                  changes?: Array<{
+                    candidateName: string;
+                    beforeRole: string;
+                    afterRole: string;
+                  }>;
                 };
                 setReprocessing(false);
+                const examples = (data.changes ?? [])
+                  .slice(0, 3)
+                  .map(
+                    (change) =>
+                      `${change.candidateName}: ${change.beforeRole} → ${change.afterRole}`,
+                  )
+                  .join('; ');
                 setNotice(
                   response.ok
-                    ? `Re-analyzed ${data.candidates ?? 0} candidates and ${data.jobs ?? 0} active jobs.`
+                    ? `Re-analyzed ${data.candidates ?? 0} candidates; ${data.changed ?? 0} roles changed; recalculated ${data.jobs ?? 0} active jobs.${examples ? ` ${examples}` : ''}`
                     : (data.error ?? 'Reprocessing failed.'),
                 );
               }}
             >
               <RefreshCw size={16} />
-              {reprocessing ? 'Reprocessing…' : 'Reprocess stored data'}
+              {reprocessing ? 'Re-analyzing all candidates…' : 'Re-analyze all candidates'}
             </button>
           )}
           <button
@@ -2858,6 +2878,9 @@ function CandidateDetail({
                   <div className="role-tags">
                     <span>Current title: {candidate.title}</span>
                     <span>AI role: {candidate.primaryRole}</span>
+                    <span>
+                      Role cluster: {candidate.roleCluster || 'Not classified'}
+                    </span>
                     <span>Hands-on level: {candidate.handsOnLevel}</span>
                   </div>
                   {candidate.careerDirection && (
