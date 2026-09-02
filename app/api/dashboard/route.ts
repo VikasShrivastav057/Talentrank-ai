@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { ensureCoreTables, getBindings } from '@/lib/server';
+import { strongMatchCondition } from '@/lib/match-policy';
 
 export async function GET(request: Request) {
   const user = await getSessionUser(request);
@@ -18,7 +19,7 @@ export async function GET(request: Request) {
         (SELECT COUNT(*) FROM jobs WHERE organization_id = ?) AS total_jobs,
         (SELECT COUNT(*) FROM jobs WHERE organization_id = ? AND status = 'Open') AS active_jobs,
         (SELECT COUNT(*) FROM resume_processing_jobs WHERE organization_id = ? AND status = 'processed') AS resumes_processed,
-        (SELECT COUNT(*) FROM candidate_job_scores scores JOIN candidates ON candidates.id = scores.candidate_id JOIN jobs ON jobs.id = scores.job_id WHERE candidates.organization_id = ? AND jobs.organization_id = ? AND scores.candidate_category IN ('EXCELLENT','STRONG') AND scores.status = 'completed') AS strong_matches`,
+        (SELECT COUNT(*) FROM candidate_job_scores scores JOIN candidates ON candidates.id = scores.candidate_id JOIN jobs ON jobs.id = scores.job_id WHERE candidates.organization_id = ? AND jobs.organization_id = ? AND ${strongMatchCondition()}) AS strong_matches`,
     )
       .bind(
         user.organization_id,
@@ -37,8 +38,7 @@ export async function GET(request: Request) {
        JOIN candidates ON candidates.id = scores.candidate_id
        JOIN jobs ON jobs.id = scores.job_id
        WHERE candidates.organization_id = ? AND jobs.organization_id = ?
-         AND scores.candidate_category IN ('EXCELLENT','STRONG')
-         AND scores.status = 'completed'
+         AND ${strongMatchCondition()}
        ORDER BY scores.overall_score DESC, scores.scored_at DESC LIMIT 50`,
     )
       .bind(user.organization_id, user.organization_id)

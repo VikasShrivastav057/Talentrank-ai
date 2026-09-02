@@ -6,6 +6,10 @@ import { getSessionUser } from '@/lib/auth';
 import { matchJobAgainstTalentPool } from '@/lib/matching-engine';
 import { safeJson } from '@/lib/recruiting';
 import { getRequestExecutionContext } from 'vinext/shims/request-context';
+import {
+  completedMatchCondition,
+  strongMatchCondition,
+} from '@/lib/match-policy';
 
 const jobInput = z.object({
   title: z.string().min(2),
@@ -64,7 +68,7 @@ export async function GET(request: Request) {
     await seedDefaultJob(user.organization_id);
     const DB = getBindings().DB;
     const rows = await DB.prepare(
-      `SELECT jobs.id, jobs.title, jobs.client, jobs.location, jobs.employment_type, jobs.minimum_experience, jobs.required_skills_json, jobs.preferred_skills_json, jobs.structured_jd_json, jobs.job_family, jobs.primary_role, jobs.role_type, jobs.required_architecture_level, jobs.analysis_version, jobs.critical_requirements_json, jobs.important_requirements_json, jobs.optional_requirements_json, jobs.matching_status, jobs.matching_error, jobs.last_matched_at, jobs.status, jobs.updated_at, COUNT(DISTINCT CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.candidate_category IN ('EXCELLENT','STRONG','GOOD','POTENTIAL','ADJACENT') THEN candidate_job_scores.candidate_id END) AS applicants, SUM(CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.candidate_category IN ('EXCELLENT','STRONG') THEN 1 ELSE 0 END) AS strong_matches FROM jobs LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id LEFT JOIN candidates ON candidates.id = candidate_job_scores.candidate_id AND candidates.organization_id = jobs.organization_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC LIMIT 50`,
+      `SELECT jobs.id, jobs.title, jobs.client, jobs.location, jobs.employment_type, jobs.minimum_experience, jobs.required_skills_json, jobs.preferred_skills_json, jobs.structured_jd_json, jobs.job_family, jobs.primary_role, jobs.role_type, jobs.required_architecture_level, jobs.analysis_version, jobs.critical_requirements_json, jobs.important_requirements_json, jobs.optional_requirements_json, jobs.matching_status, jobs.matching_error, jobs.last_matched_at, jobs.status, jobs.updated_at, COUNT(DISTINCT CASE WHEN candidates.id IS NOT NULL AND ${completedMatchCondition('candidate_job_scores')} THEN candidate_job_scores.candidate_id END) AS applicants, COUNT(DISTINCT CASE WHEN candidates.id IS NOT NULL AND ${strongMatchCondition('candidate_job_scores')} THEN candidate_job_scores.candidate_id END) AS strong_matches FROM jobs LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id LEFT JOIN candidates ON candidates.id = candidate_job_scores.candidate_id AND candidates.organization_id = jobs.organization_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC LIMIT 50`,
     )
       .bind(user.organization_id)
       .all<Record<string, unknown>>();
@@ -204,9 +208,23 @@ export async function PATCH(request: Request) {
         { status: 401 },
       );
     const input = z
-      .object({ jobId: z.string().min(1), action: z.literal('rerun') })
+      .object({
+        jobId: z.string().min(1),
+        action: z.enum(['rerun', 'close', 'reopen']),
+      })
       .parse(await request.json());
     await ensureCoreTables();
+    if (input.action === 'close' || input.action === 'reopen') {
+      const status = input.action === 'close' ? 'Closed' : 'Open';
+      const result = await getBindings()
+        .DB.prepare(
+          'UPDATE jobs SET status = ?, updated_at = ? WHERE id = ? AND organization_id = ?',
+        )
+        .bind(status, Date.now(), input.jobId, user.organization_id)
+        .run();
+      if (!result.meta.changes) throw new Error('Job not found.');
+      return NextResponse.json({ ok: true, status });
+    }
     const matching = await matchJobAgainstTalentPool(
       getBindings().DB,
       user.organization_id,

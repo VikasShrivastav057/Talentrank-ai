@@ -39,6 +39,7 @@ import {
   RefreshCw,
   ExternalLink,
 } from 'lucide-react';
+import { isStrongMatch } from '@/lib/match-policy';
 
 type View =
   | 'dashboard'
@@ -406,6 +407,30 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
     void refreshCandidates(jobId);
   }
 
+  async function runJobAction(
+    jobId: string,
+    action: 'rerun' | 'close' | 'reopen',
+  ) {
+    const response = await fetch('/api/jobs', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobId, action }),
+    });
+    const payload = (await response.json()) as { error?: string };
+    if (!response.ok) {
+      setNotice(payload.error ?? 'Job action failed. Please retry.');
+      return;
+    }
+    await refreshData(activeJobIdRef.current);
+    setNotice(
+      action === 'rerun'
+        ? 'Talent Pool matching completed and job counts refreshed.'
+        : action === 'close'
+          ? 'Job closed.'
+          : 'Job reopened.',
+    );
+  }
+
   function changeActiveJob(jobId: string) {
     activeJobIdRef.current = jobId;
     setActiveJobId(jobId);
@@ -557,6 +582,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
             jobs={jobList}
             onCreate={() => setShowJobForm(true)}
             onReviewRanking={reviewJobRanking}
+            onJobAction={runJobAction}
           />
         )}
         {view === 'upload' && (
@@ -793,7 +819,7 @@ function Dashboard({
             <i className="strong" />
             <b>
               {
-                candidates.filter((item) => item.score >= 80 && item.score < 90)
+                candidates.filter((item) => isStrongMatch(item.score) && item.score < 90)
                   .length
               }
             </b>{' '}
@@ -1113,11 +1139,42 @@ function Jobs({
   jobs,
   onCreate,
   onReviewRanking,
+  onJobAction,
 }: {
   jobs: Job[];
   onCreate: () => void;
   onReviewRanking: (jobId: string, strongOnly: boolean) => void;
+  onJobAction: (
+    jobId: string,
+    action: 'rerun' | 'close' | 'reopen',
+  ) => Promise<void>;
 }) {
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [workingJobId, setWorkingJobId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!openMenuId) return;
+    const close = () => setOpenMenuId(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close();
+    };
+    document.addEventListener('click', close);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('click', close);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenuId]);
+
+  async function act(job: Job, action: 'rerun' | 'close' | 'reopen') {
+    setOpenMenuId(null);
+    setWorkingJobId(job.id);
+    try {
+      await onJobAction(job.id, action);
+    } finally {
+      setWorkingJobId(null);
+    }
+  }
+
   return (
     <div className="content">
       <PageHeading
@@ -1140,15 +1197,63 @@ function Jobs({
         </button>
       </div>
       <section className="jobs-grid">
-        {jobs.map((job) => (
-          <article className="job-card" key={job.id}>
+        {jobs.map((job) => {
+          const working = workingJobId === job.id || job.matchingStatus === 'matching';
+          return (
+          <article
+            className="job-card"
+            key={job.id}
+            role="link"
+            tabIndex={0}
+            onClick={() => onReviewRanking(job.id, false)}
+            onKeyDown={(event) => {
+              if (event.currentTarget === event.target && (event.key === 'Enter' || event.key === ' ')) {
+                event.preventDefault();
+                onReviewRanking(job.id, false);
+              }
+            }}
+          >
             <div className="job-card-top">
               <span className="job-icon">
                 <BriefcaseBusiness size={18} />
               </span>
-              <button className="icon-plain" aria-label="Job options">
-                <MoreHorizontal size={18} />
-              </button>
+              <div className="job-menu">
+                <button
+                  type="button"
+                  className="icon-plain job-menu-trigger"
+                  aria-label={`Job actions for ${job.title}`}
+                  aria-haspopup="menu"
+                  aria-expanded={openMenuId === job.id}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setOpenMenuId((current) => current === job.id ? null : job.id);
+                  }}
+                >
+                  <MoreHorizontal size={18} />
+                </button>
+                {openMenuId === job.id && (
+                  <div
+                    className="job-menu-popover"
+                    role="menu"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <button role="menuitem" onClick={() => onReviewRanking(job.id, false)}>
+                      View job
+                    </button>
+                    <button role="menuitem" disabled={working} onClick={() => void act(job, 'rerun')}>
+                      Re-run AI matching
+                    </button>
+                    <button
+                      role="menuitem"
+                      disabled={working}
+                      onClick={() => void act(job, job.status === 'Open' ? 'close' : 'reopen')}
+                    >
+                      {job.status === 'Open' ? 'Close job' : 'Reopen job'}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
             <span
               className={
@@ -1159,7 +1264,10 @@ function Jobs({
             </span>
             <button
               className="job-title-link"
-              onClick={() => onReviewRanking(job.id, false)}
+              onClick={(event) => {
+                event.stopPropagation();
+                onReviewRanking(job.id, false);
+              }}
             >
               <h2>{job.title}</h2>
             </button>
@@ -1174,28 +1282,49 @@ function Jobs({
                   : 'Talent Pool matching completed'}
             </small>
             <div className="job-stats">
-              <span>
-                <b>{job.applicants}</b> candidates scored
-              </span>
               <button
                 type="button"
                 className="job-stat-button"
-                onClick={() => onReviewRanking(job.id, true)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onReviewRanking(job.id, false);
+                }}
+              >
+                <b>{working ? '—' : job.applicants}</b> candidates scored
+              </button>
+              <button
+                type="button"
+                className="job-stat-button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onReviewRanking(job.id, true);
+                }}
                 aria-label={`View ${job.strongMatches} strong matches for ${job.title}`}
               >
-                <b>{job.strongMatches}</b> strong matches
+                <b>{working ? '—' : job.strongMatches}</b> strong matches
               </button>
             </div>
             <div className="job-card-footer">
               <small>
                 Updated {new Date(job.updatedAt).toLocaleDateString()}
               </small>
-              <button onClick={() => onReviewRanking(job.id, false)}>
-                {job.applicants ? 'Review JD ranking' : 'Scan talent pool'}
+              <button
+                disabled={working}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (job.applicants) onReviewRanking(job.id, false);
+                  else void act(job, 'rerun');
+                }}
+              >
+                {working
+                  ? 'Matching candidates…'
+                  : job.applicants
+                    ? 'Review JD ranking'
+                    : 'Scan talent pool'}
               </button>
             </div>
           </article>
-        ))}
+        );})}
       </section>
     </div>
   );
@@ -2269,7 +2398,7 @@ function Reports({
 }) {
   const counts = {
     excellent: candidates.filter((item) => item.score >= 90).length,
-    strong: candidates.filter((item) => item.score >= 80 && item.score < 90)
+    strong: candidates.filter((item) => isStrongMatch(item.score) && item.score < 90)
       .length,
     possible: candidates.filter((item) => item.score >= 70 && item.score < 80)
       .length,
