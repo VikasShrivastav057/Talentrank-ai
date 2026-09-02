@@ -3,6 +3,7 @@ import { getSessionUser } from '@/lib/auth';
 import { analyzeResume } from '@/lib/openai';
 import { buildCandidateInsights } from '@/lib/candidate-insights';
 import {
+  CAREER_CLASSIFIER_VERSION,
   classifyCareer,
   classifyJob,
   domainCompatibility,
@@ -14,6 +15,7 @@ import {
   matchCandidateAgainstActiveJobs,
   matchJobAgainstTalentPool,
 } from '@/lib/matching-engine';
+import { getRequestExecutionContext } from 'vinext/shims/request-context';
 
 export async function GET(request: Request) {
   const user = await getSessionUser(request);
@@ -25,6 +27,13 @@ export async function GET(request: Request) {
   try {
     await ensureCoreTables();
     const { DB } = getBindings();
+    const refreshTask = refreshStaleSalesforceCandidates(
+      DB,
+      user.organization_id,
+    );
+    const context = getRequestExecutionContext();
+    if (context) context.waitUntil(refreshTask);
+    else await refreshTask;
     const parameters = new URL(request.url).searchParams;
     const jobId = parameters.get('jobId');
     const candidateId = parameters.get('id');
@@ -90,11 +99,19 @@ export async function GET(request: Request) {
         const latestResume = resumes.results[0];
         const score = (scoreBatches[index] as D1Result<Record<string, unknown>>)
           .results[0];
+        const storedClassification = safeJson<CareerClassification | null>(
+          row.classification_data_json,
+          null,
+        );
         const classification =
-          safeJson<CareerClassification | null>(
-            row.classification_data_json,
-            null,
-          ) ?? classifyCareer('', textValue(row.current_title, 'Candidate'));
+          storedClassification?.version === CAREER_CLASSIFIER_VERSION
+            ? storedClassification
+            : classifyCareer(
+                textValue(latestResume?.resume_text),
+                textValue(row.current_title, 'Candidate'),
+              );
+        if (classification.version !== storedClassification?.version)
+          await persistClassification(DB, textValue(row.id), classification);
         Object.assign(row, {
           primary_role: classification.primaryRole,
           primary_domain: classification.primaryDomain,
@@ -206,6 +223,7 @@ export async function GET(request: Request) {
           roleType: classification.roleType,
           classificationReasons: classification.classificationReasons ?? [],
           specializations: classification.specializations ?? [],
+          roleStrengths: classification.roleStrengths ?? {},
           source: row.source,
           bestFit: [
             classification.primaryRole,
@@ -496,6 +514,40 @@ async function persistClassification(
         Date.now(),
       )
       .run();
+}
+
+async function refreshStaleSalesforceCandidates(
+  DB: ReturnType<typeof getBindings>['DB'],
+  organizationId: string,
+) {
+  const stale = await DB.prepare(
+    `SELECT candidates.id, candidates.current_title, candidate_resumes.resume_text
+     FROM candidates
+     LEFT JOIN candidate_resumes
+       ON candidate_resumes.candidate_id = candidates.id
+      AND candidate_resumes.is_current = 1
+     WHERE candidates.organization_id = ?
+       AND COALESCE(candidates.classification_version, '') <> ?
+       AND (
+         candidates.current_title LIKE '%Salesforce%'
+         OR candidates.primary_role LIKE '%Salesforce%'
+         OR candidates.primary_domain LIKE '%Salesforce%'
+         OR candidates.specialization_json LIKE '%Salesforce%'
+         OR candidate_resumes.resume_text LIKE '%Salesforce%'
+       )
+     LIMIT 100`,
+  )
+    .bind(organizationId, CAREER_CLASSIFIER_VERSION)
+    .all<Record<string, unknown>>();
+  await mapWithConcurrency(stale.results, 4, async (row) => {
+    const candidateId = textValue(row.id);
+    const classification = classifyCareer(
+      textValue(row.resume_text),
+      textValue(row.current_title, 'Candidate'),
+    );
+    await persistClassification(DB, candidateId, classification);
+    await matchCandidateAgainstActiveJobs(DB, organizationId, candidateId);
+  });
 }
 
 export async function PATCH(request: Request) {

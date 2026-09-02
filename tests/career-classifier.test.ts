@@ -93,6 +93,72 @@ void test('genuine software architect requires repeated cross-system ownership',
   assert.ok(result.architectStrength >= 75);
 });
 
+void test('Salesforce developer work cannot be promoted to architect by seniority or integrations', () => {
+  const resume = `Salesforce Developer with 10 years of experience.
+Developed Apex classes, LWC and Aura components, triggers, Batch Apex, SOQL and Flows for Sales Cloud and Service Cloud.
+Built REST APIs and implemented integrations with external applications. Fixed bugs, wrote unit tests and deployed with Git and Copado CI/CD.`;
+  const result = classifyCareer(resume, 'Senior Salesforce Developer');
+  assert.equal(result.primaryDomainId, 'salesforce');
+  assert.equal(result.primaryRole, 'Senior Salesforce Developer');
+  assert.ok(result.architectureOwnershipLevel <= 2);
+  assert.ok(result.developerStrength > result.architectStrength);
+  assert.ok(!result.relatedRoles.some((role) => /Architect/.test(role)));
+});
+
+void test('Salesforce technical leadership remains lead-level without architecture ownership', () => {
+  const resume = `11 years of Salesforce development using Apex, LWC, SOQL, Flows and integrations.
+Led the Salesforce development team and performed code reviews. Mentored developers and owned technical design for Apex modules.
+Developed features, fixed production defects and managed CI/CD deployments.`;
+  const result = classifyCareer(resume, 'Senior Salesforce Developer');
+  assert.equal(result.primaryRole, 'Salesforce Technical Lead');
+  assert.equal(result.architectureOwnershipLevel, 3);
+  assert.ok(!/Architect/.test(result.primaryRole));
+});
+
+void test('Salesforce architect requires repeated enterprise architecture ownership', () => {
+  const resume = `Salesforce Technical Architect with 12 years of experience.
+Owned enterprise multi-cloud Salesforce architecture across Sales Cloud, Service Cloud and Experience Cloud.
+Defined enterprise integration architecture and reference architecture across multiple systems.
+Established Salesforce security architecture, sharing model and platform governance.
+Created the target-state architecture roadmap and led multiple development teams as architecture authority.`;
+  const result = classifyCareer(resume, 'Salesforce Technical Architect');
+  assert.equal(result.primaryDomainId, 'salesforce');
+  assert.equal(result.primaryRole, 'Salesforce Architect');
+  assert.ok(result.architectureOwnershipLevel >= 4);
+  assert.ok(result.architectStrength >= 75);
+});
+
+void test('Salesforce QA, business analyst, admin and functional work remain distinct', () => {
+  const cases = [
+    [
+      'Salesforce QA Engineer',
+      `Salesforce testing for Sales Cloud and Service Cloud. Built Selenium test automation, executed regression testing and API testing, wrote test cases and managed defects.`,
+      /Salesforce QA Engineer/,
+    ],
+    [
+      'Salesforce Business Analyst',
+      `Gathered Salesforce requirements, wrote user stories and acceptance criteria, facilitated stakeholder workshops and performed process mapping for Sales Cloud.`,
+      /Salesforce Business Analyst/,
+    ],
+    [
+      'Salesforce Administrator',
+      `Salesforce administrator responsible for user administration, profiles and permission sets, reports and dashboards, validation rules and Data Loader.`,
+      /Salesforce Administrator/,
+    ],
+    [
+      'Salesforce Functional Consultant',
+      `Salesforce functional consultant who facilitated requirements workshops, configured Sales Cloud business processes and produced functional designs with stakeholders.`,
+      /Salesforce Functional Consultant/,
+    ],
+  ] as const;
+  for (const [title, resume, expected] of cases) {
+    const result = classifyCareer(resume, title);
+    assert.equal(result.primaryDomainId, 'salesforce');
+    assert.match(result.primaryRole, expected);
+    assert.ok(!/Architect/.test(result.primaryRole));
+  }
+});
+
 void test('discovers market-realistic roles beyond the controlled job families', () => {
   const cases = [
     [

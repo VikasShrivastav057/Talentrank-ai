@@ -1,4 +1,4 @@
-export const CAREER_CLASSIFIER_VERSION = 'career-dynamic-role-v4';
+export const CAREER_CLASSIFIER_VERSION = 'career-dynamic-role-v5';
 
 type DomainDefinition = {
   id: string;
@@ -121,9 +121,9 @@ const DOMAINS: DomainDefinition[] = [
   {
     id: 'salesforce',
     label: 'Salesforce / CRM',
-    role: 'Salesforce Architect',
+    role: 'Salesforce Professional',
     title:
-      /\bsalesforce\s+(?:architect|developer|consultant|administrator|engineer|lead)\b/i,
+      /\bsalesforce\s+(?:(?:technical |solution )?architect|developer|consultant|administrator|admin|engineer|lead|qa(?: engineer| lead)?|test(?:er| engineer| lead)?|business analyst|functional consultant)\b/i,
     responsibility:
       /\b(?:designed|architected|configured|developed|implemented|integrated)\b.{0,80}\b(?:salesforce|sales cloud|service cloud|experience cloud|apex|lightning|lwc|crm)\b/i,
     tools:
@@ -279,6 +279,14 @@ export type CareerClassification = {
   roleType: 'individual-contributor' | 'technical-lead' | 'architect';
   classificationReasons: string[];
   specializations: string[];
+  roleStrengths: Record<string, number>;
+};
+
+type SalesforceRoleAnalysis = {
+  role: string;
+  ownership: ArchitectureOwnership;
+  strengths: Record<string, number>;
+  reasons: string[];
 };
 
 const SPECIALIZATION_SIGNALS: Array<[string, RegExp]> = [
@@ -314,6 +322,172 @@ function discoverSpecializations(text: string) {
   return SPECIALIZATION_SIGNALS.filter(([, pattern]) => pattern.test(text)).map(
     ([name]) => name,
   );
+}
+
+function scoreSalesforceSegments(text: string, pattern: RegExp, points = 16) {
+  return Math.min(
+    100,
+    weightedSegments(text).filter((segment) => pattern.test(segment.text))
+      .length * points,
+  );
+}
+
+function analyzeSalesforceRole(
+  text: string,
+  currentTitle: string,
+  experience: number,
+): SalesforceRoleAnalysis {
+  const combined = `${currentTitle}\n${text}`;
+  const developerPattern =
+    /\b(?:apex|lwc|lightning web components?|aura|triggers?|batch apex|scheduled apex|soql|sosl|platform events?|visualforce|custom objects?|rest|soap|feature development|bug fix(?:ing)?|unit test(?:ing)?|git|copado|gearset|sandbox|ci\/cd)\b/i;
+  const developerActionPattern =
+    /\b(?:developed|coded|programmed|implemented|built|debugged|fixed|deployed|maintained)\b.{0,100}\b(?:salesforce|apex|lwc|aura|trigger|flow|api|integration|feature|component|code)\b/i;
+  const leadPattern =
+    /\b(?:technical lead|lead developer|led (?:a |the )?(?:salesforce )?development team|mentored developers?|code reviews?|reviewed pull requests?|technical design|solution design)\b/i;
+  const architectOwnershipPattern =
+    /\b(?:owned|defined|established|created|governed|approved|directed|led)\b.{0,120}\b(?:enterprise|multi-cloud|cross-system|target-state|reference|integration|security|identity|data|deployment|platform|solution|salesforce)\b.{0,80}\b(?:architecture|architectural design|sharing model|environment strategy|governance|standards|roadmap|patterns?|non-functional requirements?|nfrs?)\b|\b(?:defined|owned|established|created)\b.{0,120}\b(?:salesforce )?(?:security architecture|sharing model|identity architecture|data architecture|environment strategy|platform governance|reference architecture|target-state architecture|architecture standards)\b/i;
+  const enterprisePattern =
+    /\b(?:enterprise(?:-wide)?|multi-cloud|across multiple (?:teams|systems|clouds|applications)|architecture review board|multiple development teams|architecture authority|platform selection|product selection|target-state|reference architecture|non-functional requirements?|nfrs?|scalability|availability|enterprise systems)\b/i;
+  const moduleDesignPattern =
+    /\b(?:designed|built|developed|implemented)\b.{0,90}\b(?:lwc|aura|apex framework|component|module|flow|trigger|rest api|soap api|integration)\b/i;
+  const qaPattern =
+    /\b(?:salesforce testing|qa engineer|qa lead|quality assurance|test automation|selenium|regression testing|api testing|test cases?|test plan|defect management|uat|sit)\b/i;
+  const businessAnalystPattern =
+    /\b(?:business analyst|requirements gathering|elicited requirements|user stories|acceptance criteria|process mapping|stakeholder workshops?|business process analysis|gap analysis)\b/i;
+  const adminPattern =
+    /\b(?:salesforce administrator|salesforce admin|user administration|profiles and permission sets|permission sets|roles and profiles|reports and dashboards|workflow rules|validation rules|data loader|user support)\b/i;
+  const functionalPattern =
+    /\b(?:functional consultant|functional design|configured sales cloud|configured service cloud|business process|requirements workshops?|stakeholder workshops?|solution workshops?|declarative configuration)\b/i;
+  const items = weightedSegments(text);
+  const architectEvidence = items
+    .filter((segment) => architectOwnershipPattern.test(segment.text))
+    .map((segment) => segment.text);
+  const enterpriseEvidence = items
+    .filter((segment) => enterprisePattern.test(segment.text))
+    .map((segment) => segment.text);
+  const moduleEvidence = items
+    .filter((segment) => moduleDesignPattern.test(segment.text))
+    .map((segment) => segment.text);
+  const developerEvidence = items
+    .filter(
+      (segment) =>
+        developerActionPattern.test(segment.text) ||
+        developerPattern.test(segment.text),
+    )
+    .map((segment) => segment.text);
+  const leadSignalCount = countMatches(text, leadPattern);
+  let ownershipLevel: 0 | 1 | 2 | 3 | 4 | 5 = 0;
+  if (architectEvidence.length >= 4 && enterpriseEvidence.length >= 2)
+    ownershipLevel = 5;
+  else if (architectEvidence.length >= 2 && enterpriseEvidence.length >= 1)
+    ownershipLevel = 4;
+  else if (leadSignalCount >= 2) ownershipLevel = 3;
+  else if (moduleEvidence.length >= 2) ownershipLevel = 2;
+  else if (developerEvidence.length) ownershipLevel = 1;
+  const architectStrength = Math.min(
+    100,
+    architectEvidence.length * 28 +
+      enterpriseEvidence.length * 14 +
+      (ownershipLevel >= 4 ? 12 : 0),
+  );
+  const developerStrength = Math.min(
+    100,
+    developerEvidence.length * 15 +
+      moduleEvidence.length * 8 +
+      (/\b(?:salesforce )?developer\b/i.test(currentTitle) ? 24 : 0),
+  );
+  const strengths = {
+    developer: developerStrength,
+    technicalLead: Math.min(
+      100,
+      leadSignalCount * 24 +
+        moduleEvidence.length * 7 +
+        (/\b(?:technical lead|lead developer)\b/i.test(currentTitle) ? 30 : 0),
+    ),
+    architect: architectStrength,
+    administrator: Math.min(
+      100,
+      scoreSalesforceSegments(combined, adminPattern, 22) +
+        (/\bsalesforce (?:administrator|admin)\b/i.test(currentTitle) ? 30 : 0),
+    ),
+    functionalConsultant: Math.min(
+      100,
+      scoreSalesforceSegments(combined, functionalPattern, 20) +
+        (/\bfunctional consultant\b/i.test(currentTitle) ? 30 : 0),
+    ),
+    qa: Math.min(
+      100,
+      scoreSalesforceSegments(combined, qaPattern, 20) +
+        (/\b(?:qa|test|quality)\b/i.test(currentTitle) ? 32 : 0),
+    ),
+    businessAnalyst: Math.min(
+      100,
+      scoreSalesforceSegments(combined, businessAnalystPattern, 22) +
+        (/\bbusiness analyst\b/i.test(currentTitle) ? 32 : 0),
+    ),
+  };
+  const ownership: ArchitectureOwnership = {
+    level: ownershipLevel,
+    architectStrength,
+    developerStrength,
+    strongEvidence: architectEvidence.slice(0, 8),
+    componentEvidence: moduleEvidence.slice(0, 8),
+    reasons: [
+      developerEvidence.length
+        ? `${developerEvidence.length} Salesforce implementation evidence item${developerEvidence.length === 1 ? '' : 's'} found.`
+        : 'Limited Salesforce implementation evidence found.',
+      leadSignalCount
+        ? `${leadSignalCount} technical leadership signal${leadSignalCount === 1 ? '' : 's'} found.`
+        : 'No repeated Salesforce technical-lead ownership found.',
+      architectEvidence.length >= 2 && enterpriseEvidence.length >= 1
+        ? 'Repeated Salesforce architecture ownership with enterprise scope was demonstrated.'
+        : 'Salesforce architecture ownership gate was not met.',
+    ],
+  };
+  const senior =
+    experience >= 7 || /\b(?:senior|lead|principal|staff)\b/i.test(currentTitle);
+  const architectAllowed = ownershipLevel >= 4 && architectStrength >= 75;
+  let role = 'Salesforce Professional';
+  if (architectAllowed) role = 'Salesforce Architect';
+  else if (/\b(?:salesforce )?cpq\b/i.test(combined))
+    role = senior
+      ? 'Senior Salesforce CPQ Consultant'
+      : 'Salesforce CPQ Consultant';
+  else if (
+    strengths.qa >= 50 &&
+    strengths.qa >= Math.max(strengths.developer, strengths.businessAnalyst)
+  )
+    role = /\blead|manager\b/i.test(currentTitle)
+      ? 'Salesforce QA Lead'
+      : 'Salesforce QA Engineer';
+  else if (
+    strengths.businessAnalyst >= 50 &&
+    strengths.businessAnalyst >= strengths.developer
+  )
+    role = senior
+      ? 'Senior Salesforce Business Analyst'
+      : 'Salesforce Business Analyst';
+  else if (
+    strengths.administrator >= 50 &&
+    strengths.administrator > strengths.developer
+  )
+    role = senior
+      ? 'Senior Salesforce Administrator'
+      : 'Salesforce Administrator';
+  else if (
+    strengths.functionalConsultant >= 50 &&
+    strengths.functionalConsultant > strengths.developer
+  )
+    role = senior
+      ? 'Senior Salesforce Functional Consultant'
+      : 'Salesforce Functional Consultant';
+  else if (strengths.technicalLead >= 60 && strengths.developer >= 35)
+    role = 'Salesforce Technical Lead';
+  else if (strengths.developer >= 25)
+    role = senior ? 'Senior Salesforce Developer' : 'Salesforce Developer';
+  else if (strengths.functionalConsultant >= 30)
+    role = 'Salesforce Consultant';
+  return { role, ownership, strengths, reasons: ownership.reasons };
 }
 
 function marketRole(
@@ -690,7 +864,7 @@ function specialtyRoles(
 }
 
 export function classifyCareer(text: string, title = ''): CareerClassification {
-  const ownership = analyzeArchitectureOwnership(text, title);
+  const genericOwnership = analyzeArchitectureOwnership(text, title);
   const discoveredSpecializations = discoverSpecializations(
     `${title}\n${text}`,
   );
@@ -700,7 +874,7 @@ export function classifyCareer(text: string, title = ''): CareerClassification {
   const segments = weightedSegments(text);
   const raw = DOMAINS.map((domain) => {
     const architectTitleWithoutOwnership =
-      /\barchitect\b/i.test(title) && ownership.level < 4;
+      /\barchitect\b/i.test(title) && genericOwnership.level < 4;
     const titleScore = domain.title.test(title)
       ? architectTitleWithoutOwnership
         ? 10
@@ -760,7 +934,13 @@ export function classifyCareer(text: string, title = ''): CareerClassification {
   const primaryStrength = strengths[0]?.score ?? 0;
   const experience = inferredExperience(text);
   const specializations = discoveredSpecializations;
+  const salesforceAnalysis =
+    primary.id === 'salesforce'
+      ? analyzeSalesforceRole(text, title, experience)
+      : null;
+  const ownership = salesforceAnalysis?.ownership ?? genericOwnership;
   const primaryRole =
+    salesforceAnalysis?.role ||
     marketRole(primary.id, text, title, experience, ownership) ||
     (primary.id === 'software_engineering'
       ? softwareRole(text, title, experience, ownership)
@@ -829,8 +1009,13 @@ export function classifyCareer(text: string, title = ''): CareerClassification {
         : ownership.level >= 3
           ? 'technical-lead'
           : 'individual-contributor',
-    classificationReasons: ownership.reasons,
+    classificationReasons: salesforceAnalysis?.reasons ?? ownership.reasons,
     specializations,
+    roleStrengths:
+      salesforceAnalysis?.strengths ?? {
+        developer: ownership.developerStrength,
+        architect: ownership.architectStrength,
+      },
   };
 }
 

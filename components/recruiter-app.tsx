@@ -103,6 +103,7 @@ type Candidate = {
   roleType: string;
   classificationReasons: string[];
   specializations: string[];
+  roleStrengths?: Record<string, number>;
   source: string;
   updatedAt: number;
   scoreBreakdown?: Record<string, number> | null;
@@ -2720,6 +2721,16 @@ function CandidateDetail({
                     {candidate.specializations.map((item) => (
                       <span key={item}>{item}</span>
                     ))}
+                    {Object.entries(candidate.roleStrengths ?? {})
+                      .filter(
+                        ([name]) =>
+                          !['developer', 'architect'].includes(name),
+                      )
+                      .map(([name, score]) => (
+                        <span key={name}>
+                          {name.replace(/([A-Z])/g, ' $1')} {score}%
+                        </span>
+                      ))}
                   </div>
                   <ul>
                     {candidate.classificationReasons.map((reason) => (
