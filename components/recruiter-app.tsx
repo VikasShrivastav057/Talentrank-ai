@@ -38,6 +38,7 @@ import {
   X,
   RefreshCw,
   ExternalLink,
+  Copy,
 } from 'lucide-react';
 import { isStrongMatch } from '@/lib/match-policy';
 
@@ -53,6 +54,7 @@ type View =
   | 'strong-matches';
 type CandidateDetailTab =
   | 'analysis'
+  | 'recruiter-notes'
   | 'screening'
   | 'red-flags'
   | 'resume'
@@ -162,6 +164,35 @@ type Candidate = {
     status: string;
     evidence: string | null;
   }>;
+  aiRecruiterNotes?: {
+    version: string;
+    jobTitle: string;
+    candidateName: string;
+    preview: string;
+    whyFit: string[];
+    strongestMatches: string[];
+    relevantEvidence: Array<{ requirement: string; evidence: string }>;
+    requirementAnalysis: Array<{
+      requirement: string;
+      importance: string;
+      status: 'Strong Match' | 'Partial Match' | 'Not Clearly Demonstrated';
+      evidence: string;
+      responsibilityLevel: string;
+    }>;
+    gaps: Array<{
+      requirement: string;
+      severity: 'Critical Gap' | 'Moderate Gap' | 'Minor Gap';
+      explanation: string;
+    }>;
+    risks: string[];
+    recommendation: string;
+    screeningQuestions: string[];
+    scoreExplanation: string;
+    scoreDrivers: string[];
+    experienceSummary: string;
+  } | null;
+  recruiterNotesStatus?: string | null;
+  recruiterNotesUpdatedAt?: number;
   matched: string[];
   missing: string[];
   strengths: string[];
@@ -889,6 +920,7 @@ function CandidateTable({
             {showJobScore && <th>Professional function</th>}
             <th>Primary domain</th>
             {showJobScore && <th>JD match</th>}
+            {showJobScore && <th>AI recruiter notes</th>}
             {showJobScore && <th>Why matched</th>}
             {showJobScore && <th>Potential gap</th>}
             <th>Experience</th>
@@ -924,7 +956,7 @@ function CandidateTable({
             <Fragment key={candidate.id}>
             {showCategory && (
               <tr className="match-category-row">
-                <td colSpan={15}>{categoryLabel}</td>
+                <td colSpan={16}>{categoryLabel}</td>
               </tr>
             )}
             <tr
@@ -981,6 +1013,29 @@ function CandidateTable({
                       <small>Evidence based</small>
                     </span>
                   </div>
+                </td>
+              )}
+              {showJobScore && (
+                <td>
+                  <button
+                    type="button"
+                    className="insight-button ai-notes-button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onCandidate(candidate, 'recruiter-notes');
+                    }}
+                  >
+                    <Sparkles size={14} />
+                    <span>
+                      <b>View AI Recruiter Notes</b>
+                      <small>
+                        {candidate.aiRecruiterNotes?.recommendation ??
+                          (candidate.recruiterNotesStatus === 'pending'
+                            ? 'Generating notes…'
+                            : 'Job-specific analysis')}
+                      </small>
+                    </span>
+                  </button>
                 </td>
               )}
               {showJobScore && (
@@ -2972,6 +3027,7 @@ function CandidateDetail({
           {(
             [
               'analysis',
+              'recruiter-notes',
               'screening',
               'red-flags',
               'resume',
@@ -2986,6 +3042,8 @@ function CandidateDetail({
             >
               {item === 'analysis'
                 ? 'AI analysis'
+                : item === 'recruiter-notes'
+                  ? 'AI recruiter notes'
                 : item === 'red-flags'
                   ? 'Resume red flags'
                   : item[0].toUpperCase() + item.slice(1)}
@@ -3201,6 +3259,12 @@ function CandidateDetail({
               </div>
             </>
           )}
+          {tab === 'recruiter-notes' && (
+            <RecruiterNotesContent
+              candidate={candidate}
+              setNotice={setNotice}
+            />
+          )}
           {tab === 'screening' && (
             <div className="single-pane screening-pane">
               <p className="eyebrow">Structured recruiter screen</p>
@@ -3324,6 +3388,203 @@ function CandidateDetail({
           )}
         </div>
       </dialog>
+    </div>
+  );
+}
+
+function RecruiterNotesContent({
+  candidate,
+  setNotice,
+}: {
+  candidate: Candidate;
+  setNotice: (notice: string) => void;
+}) {
+  const notes = candidate.aiRecruiterNotes;
+  async function copyNotes() {
+    if (!notes) return;
+    const list = (title: string, values: string[]) =>
+      values.length
+        ? `\n\n${title}\n${values.map((value) => `- ${value}`).join('\n')}`
+        : '';
+    const content = [
+      `AI Recruiter Notes: ${candidate.name} for ${notes.jobTitle}`,
+      `AI Match: ${candidate.score}/100`,
+      `Recommendation: ${notes.recommendation}`,
+      `\nWhy This Candidate Fits\n${notes.whyFit.join(' ')}`,
+      list('Strongest Matching Areas', notes.strongestMatches),
+      list(
+        'Relevant Resume Evidence',
+        notes.relevantEvidence.map(
+          (item) => `${item.requirement}: ${item.evidence}`,
+        ),
+      ),
+      list(
+        'Gaps / Areas to Validate',
+        notes.gaps.map((gap) => `${gap.severity}: ${gap.explanation}`),
+      ),
+      list('Potential Risks', notes.risks),
+      `\n\nWhy the AI Score Is High\n${notes.scoreExplanation}`,
+      list('Main Score Drivers', notes.scoreDrivers),
+      list('Suggested Screening Questions', notes.screeningQuestions),
+    ].join('');
+    try {
+      await navigator.clipboard.writeText(content);
+      setNotice('AI Recruiter Notes copied to the clipboard.');
+    } catch {
+      setNotice('The notes could not be copied. Please retry.');
+    }
+  }
+
+  if (!notes)
+    return (
+      <div className="single-pane recruiter-notes-pane">
+        <div className="notes-loading">
+          <RefreshCw size={18} />
+          <div>
+            <h2>Generating AI Recruiter Notes…</h2>
+            <p>
+              The candidate ranking is ready. The job-specific evidence notes
+              are still being prepared.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+
+  return (
+    <div className="single-pane recruiter-notes-pane">
+      <div className="recruiter-notes-heading">
+        <div>
+          <p className="eyebrow">Candidate + job evidence analysis</p>
+          <h2>AI Recruiter Notes</h2>
+          <p className="muted-copy">
+            Specific to {candidate.name} and the {notes.jobTitle} job
+            description. The numeric score remains controlled by the stored
+            matching model.
+          </p>
+        </div>
+        <button className="secondary-button" onClick={copyNotes}>
+          <Copy size={15} /> Copy AI Notes
+        </button>
+      </div>
+
+      <section className="notes-recommendation">
+        <span>{candidate.score}/100 AI match</span>
+        <strong>{notes.recommendation}</strong>
+        <p>{notes.preview}</p>
+      </section>
+
+      <section className="notes-section">
+        <h3>Why This Candidate Fits</h3>
+        {notes.whyFit.map((paragraph, index) => (
+          <p key={index}>{paragraph}</p>
+        ))}
+      </section>
+
+      <section className="notes-section">
+        <h3>Strongest Matching Areas</h3>
+        <div className="role-tags">
+          {notes.strongestMatches.map((item) => (
+            <span key={item}>{item}</span>
+          ))}
+        </div>
+      </section>
+
+      <section className="notes-section">
+        <h3>Relevant Resume Evidence</h3>
+        <div className="notes-evidence-list">
+          {notes.relevantEvidence.map((item, index) => (
+            <article key={`${item.requirement}-${index}`}>
+              <b>{item.requirement}</b>
+              <p>{item.evidence}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="notes-section">
+        <h3>Key JD Requirements Matched</h3>
+        <div className="requirement-note-table">
+          {notes.requirementAnalysis.map((item) => (
+            <article key={`${item.requirement}-${item.importance}`}>
+              <div>
+                <b>{item.requirement}</b>
+                <small>{item.importance} requirement</small>
+              </div>
+              <span
+                className={
+                  item.status === 'Strong Match'
+                    ? 'note-match'
+                    : item.status === 'Partial Match'
+                      ? 'note-partial'
+                      : 'note-missing'
+                }
+              >
+                {item.status}
+              </span>
+              <p>{item.evidence}</p>
+              <small>Responsibility level: {item.responsibilityLevel}</small>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="notes-section split-notes-section">
+        <div>
+          <h3>Gaps / Areas to Validate</h3>
+          <ul>
+            {notes.gaps.length ? (
+              notes.gaps.map((gap) => (
+                <li key={gap.requirement}>
+                  <b>{gap.severity}:</b> {gap.explanation}
+                </li>
+              ))
+            ) : (
+              <li>No material requirement gap found in the extracted evidence.</li>
+            )}
+          </ul>
+        </div>
+        <div>
+          <h3>Potential Risks</h3>
+          <ul>
+            {notes.risks.length ? (
+              notes.risks.map((risk) => <li key={risk}>{risk}</li>)
+            ) : (
+              <li>No additional professional risk identified from the resume.</li>
+            )}
+          </ul>
+        </div>
+      </section>
+
+      <section className="notes-section">
+        <h3>Why the AI Score Is High</h3>
+        <p>{notes.scoreExplanation}</p>
+        <p>{notes.experienceSummary}</p>
+        <ul>
+          {notes.scoreDrivers.map((driver) => (
+            <li key={driver}>{driver}</li>
+          ))}
+        </ul>
+        {candidate.scoreBreakdown && <ScoreBreakdown candidate={candidate} />}
+      </section>
+
+      <section className="notes-section">
+        <h3>Suggested Screening Questions</h3>
+        <ol className="notes-questions">
+          {notes.screeningQuestions.map((question) => (
+            <li key={question}>{question}</li>
+          ))}
+        </ol>
+      </section>
+
+      <section className="notes-section notes-safety">
+        <ShieldCheck size={16} />
+        <p>
+          Evidence-based decision support only. No personal or protected
+          characteristics are used. Verify resume claims during recruiter
+          screening before making a decision.
+        </p>
+      </section>
     </div>
   );
 }

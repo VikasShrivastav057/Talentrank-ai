@@ -12,10 +12,12 @@ import {
 import { createId, ensureCoreTables, getBindings } from '@/lib/server';
 import { safeJson } from '@/lib/recruiting';
 import {
+  backfillRecruiterNotesForJob,
   matchCandidateAgainstActiveJobs,
   matchJobAgainstTalentPool,
 } from '@/lib/matching-engine';
 import { JOB_ANALYSIS_VERSION } from '@/lib/job-intelligence';
+import type { RecruiterNotes } from '@/lib/recruiter-notes';
 import { getRequestExecutionContext } from 'vinext/shims/request-context';
 
 const maintenanceTasks = new Map<string, Promise<void>>();
@@ -40,6 +42,8 @@ export async function GET(request: Request) {
     const parameters = new URL(request.url).searchParams;
     const jobId = parameters.get('jobId');
     const candidateId = parameters.get('id');
+    if (jobId)
+      await backfillRecruiterNotesForJob(DB, user.organization_id, jobId);
     if (!candidateId)
       return listCandidates(DB, user.organization_id, parameters);
     const rows = await DB.prepare(
@@ -198,6 +202,14 @@ export async function GET(request: Request) {
           whyMatched: textValue(score?.explanation),
           potentialGap: textValue(score?.potential_gap),
           requirementResults: safeJson(score?.requirement_results_json, []),
+          aiRecruiterNotes: score
+            ? safeJson<RecruiterNotes | null>(
+                score.ai_recruiter_notes_json,
+                null,
+              )
+            : null,
+          recruiterNotesStatus: score?.notes_status ?? null,
+          recruiterNotesUpdatedAt: Number(score?.notes_updated_at ?? 0),
           matched,
           missing,
           strengths,
@@ -374,7 +386,7 @@ async function listCandidates(
   const where = conditions.join(' AND ');
   const [rows, count] = await Promise.all([
     DB.prepare(
-      `SELECT candidates.id, candidates.full_name, candidates.current_title, candidates.current_company, candidates.location, candidates.email, candidates.phone, candidates.total_experience, candidates.relevant_experience, candidates.skills_json, candidates.primary_role, candidates.primary_domain, candidates.related_roles_json, candidates.domain_strengths_json, candidates.architecture_level, candidates.architecture_ownership_level, candidates.primary_role_confidence, candidates.developer_strength, candidates.architect_strength, candidates.seniority, candidates.leadership_level, candidates.specialization_json, candidates.classification_reason_json, candidates.classification_data_json, candidates.professional_function, candidates.secondary_professional_functions_json, candidates.function_confidence, candidates.functional_experience_years, candidates.status, candidates.source, candidates.updated_at, scores.overall_score, scores.domain_match_score, scores.match_level, scores.detailed_breakdown_json, scores.professional_function_match, scores.candidate_category, scores.explanation, scores.potential_gap FROM candidates ${join} WHERE ${where} ORDER BY ${jobId ? "CASE scores.candidate_category WHEN 'EXCELLENT' THEN 1 WHEN 'STRONG' THEN 2 WHEN 'GOOD' THEN 3 WHEN 'POTENTIAL' THEN 4 WHEN 'ADJACENT' THEN 5 ELSE 6 END, scores.overall_score DESC," : ''} candidates.updated_at DESC LIMIT ? OFFSET ?`,
+      `SELECT candidates.id, candidates.full_name, candidates.current_title, candidates.current_company, candidates.location, candidates.email, candidates.phone, candidates.total_experience, candidates.relevant_experience, candidates.skills_json, candidates.primary_role, candidates.primary_domain, candidates.related_roles_json, candidates.domain_strengths_json, candidates.architecture_level, candidates.architecture_ownership_level, candidates.primary_role_confidence, candidates.developer_strength, candidates.architect_strength, candidates.seniority, candidates.leadership_level, candidates.specialization_json, candidates.classification_reason_json, candidates.classification_data_json, candidates.professional_function, candidates.secondary_professional_functions_json, candidates.function_confidence, candidates.functional_experience_years, candidates.status, candidates.source, candidates.updated_at, scores.overall_score, scores.domain_match_score, scores.match_level, scores.detailed_breakdown_json, scores.professional_function_match, scores.candidate_category, scores.explanation, scores.potential_gap, scores.ai_recruiter_notes_json, scores.notes_status, scores.notes_updated_at FROM candidates ${join} WHERE ${where} ORDER BY ${jobId ? "CASE scores.candidate_category WHEN 'EXCELLENT' THEN 1 WHEN 'STRONG' THEN 2 WHEN 'GOOD' THEN 3 WHEN 'POTENTIAL' THEN 4 WHEN 'ADJACENT' THEN 5 ELSE 6 END, scores.overall_score DESC," : ''} candidates.updated_at DESC LIMIT ? OFFSET ?`,
     )
       .bind(...bindings, limit, offset)
       .all<Record<string, unknown>>(),
@@ -431,6 +443,13 @@ async function listCandidates(
       candidateCategory: row.candidate_category ?? null,
       whyMatched: textValue(row.explanation),
       potentialGap: textValue(row.potential_gap),
+      aiRecruiterNotes: jobId
+        ? safeJson<RecruiterNotes | null>(row.ai_recruiter_notes_json, null)
+        : null,
+      recruiterNotesStatus: jobId ? row.notes_status ?? 'pending' : null,
+      recruiterNotesUpdatedAt: jobId
+        ? Number(row.notes_updated_at ?? 0)
+        : 0,
       primaryRole: textValue(
         row.primary_role,
         textValue(row.current_title, 'Technology Professional'),

@@ -8,6 +8,10 @@ import {
 } from './job-intelligence';
 import type { CandidateProfile, CandidateScore } from './recruiting';
 import { safeJson } from './recruiting';
+import {
+  buildRecruiterNotes,
+  RECRUITER_NOTES_VERSION,
+} from './recruiter-notes';
 import { createId, getBindings } from './server';
 
 type Database = ReturnType<typeof getBindings>['DB'];
@@ -83,10 +87,14 @@ async function saveMatch(
   DB: Database,
   candidateId: string,
   jobId: string,
+  profile: CandidateProfile,
+  job: StructuredJobAnalysis,
   score: CandidateScore,
 ) {
+  const notes = buildRecruiterNotes(profile, job, score);
+  const now = Date.now();
   await DB.prepare(
-    'INSERT INTO candidate_job_scores (id, candidate_id, job_id, overall_score, domain_match_score, must_have_score, experience_score, project_score, preferred_score, evidence_score, matched_skills_json, missing_skills_json, strengths_json, gaps_json, recommendation, resume_evidence_json, model_used, detailed_breakdown_json, requirement_results_json, match_level, scoring_version, status, error_message, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id, job_id) DO UPDATE SET overall_score = excluded.overall_score, domain_match_score = excluded.domain_match_score, must_have_score = excluded.must_have_score, experience_score = excluded.experience_score, project_score = excluded.project_score, preferred_score = excluded.preferred_score, evidence_score = excluded.evidence_score, matched_skills_json = excluded.matched_skills_json, missing_skills_json = excluded.missing_skills_json, strengths_json = excluded.strengths_json, gaps_json = excluded.gaps_json, recommendation = excluded.recommendation, resume_evidence_json = excluded.resume_evidence_json, model_used = excluded.model_used, detailed_breakdown_json = excluded.detailed_breakdown_json, requirement_results_json = excluded.requirement_results_json, match_level = excluded.match_level, scoring_version = excluded.scoring_version, status = excluded.status, error_message = excluded.error_message, scored_at = excluded.scored_at',
+    'INSERT INTO candidate_job_scores (id, candidate_id, job_id, overall_score, domain_match_score, must_have_score, experience_score, project_score, preferred_score, evidence_score, matched_skills_json, missing_skills_json, strengths_json, gaps_json, recommendation, resume_evidence_json, model_used, detailed_breakdown_json, requirement_results_json, match_level, scoring_version, status, error_message, ai_recruiter_notes_json, notes_version, notes_status, notes_updated_at, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id, job_id) DO UPDATE SET overall_score = excluded.overall_score, domain_match_score = excluded.domain_match_score, must_have_score = excluded.must_have_score, experience_score = excluded.experience_score, project_score = excluded.project_score, preferred_score = excluded.preferred_score, evidence_score = excluded.evidence_score, matched_skills_json = excluded.matched_skills_json, missing_skills_json = excluded.missing_skills_json, strengths_json = excluded.strengths_json, gaps_json = excluded.gaps_json, recommendation = excluded.recommendation, resume_evidence_json = excluded.resume_evidence_json, model_used = excluded.model_used, detailed_breakdown_json = excluded.detailed_breakdown_json, requirement_results_json = excluded.requirement_results_json, match_level = excluded.match_level, scoring_version = excluded.scoring_version, status = excluded.status, error_message = excluded.error_message, ai_recruiter_notes_json = excluded.ai_recruiter_notes_json, notes_version = excluded.notes_version, notes_status = excluded.notes_status, notes_updated_at = excluded.notes_updated_at, scored_at = excluded.scored_at',
   )
     .bind(
       createId('score'),
@@ -112,7 +120,11 @@ async function saveMatch(
       MATCHING_VERSION,
       'completed',
       null,
-      Date.now(),
+      JSON.stringify(notes),
+      RECRUITER_NOTES_VERSION,
+      'completed',
+      now,
+      now,
     )
     .run();
   await DB.prepare(
@@ -217,6 +229,8 @@ export async function matchJobAgainstTalentPool(
         DB,
         row.id,
         job.id,
+        profile,
+        analysis,
         scoreStructuredCandidate(profile, analysis),
       );
       completed += 1;
@@ -273,8 +287,96 @@ export async function matchCandidateAgainstActiveJobs(
       DB,
       candidate.id,
       job.id,
+      profile,
+      analysis,
       scoreStructuredCandidate(profile, analysis),
     );
+    completed += 1;
+  }
+  return { completed };
+}
+
+function storedScore(row: Record<string, unknown>): CandidateScore {
+  return {
+    overall_score: number(row.overall_score),
+    must_have_score: number(row.must_have_score),
+    experience_score: number(row.experience_score),
+    project_score: number(row.project_score),
+    preferred_score: number(row.preferred_score),
+    evidence_score: number(row.evidence_score),
+    matched_skills: safeJson(text(row.matched_skills_json), []),
+    missing_skills: safeJson(text(row.missing_skills_json), []),
+    strengths: safeJson(text(row.strengths_json), []),
+    gaps: safeJson(text(row.gaps_json), []),
+    resume_evidence: safeJson(text(row.resume_evidence_json), []),
+    recommendation: text(row.recommendation),
+    model_used: text(row.model_used),
+    domain_match_score: number(row.domain_match_score),
+    match_level: text(row.match_level),
+    professional_function_match: number(row.professional_function_match),
+    role_match: number(row.role_match),
+    critical_requirement_match: number(row.critical_requirement_match),
+    responsibility_match: number(row.responsibility_match),
+    functional_experience_match: number(row.functional_experience_match),
+    technical_match: number(row.technical_match),
+    platform_match: number(row.platform_match),
+    candidate_category: text(row.candidate_category),
+    explanation: text(row.explanation),
+    potential_gap: text(row.potential_gap),
+    detailed_breakdown: safeJson(text(row.detailed_breakdown_json), {
+      roleAlignment: 0,
+      critical: 0,
+      responsibilities: 0,
+      technical: 0,
+      seniority: 0,
+      industryRegulatory: 0,
+    }),
+    requirement_results: safeJson(text(row.requirement_results_json), []),
+  };
+}
+
+export async function backfillRecruiterNotesForJob(
+  DB: Database,
+  organizationId: string,
+  jobId: string,
+) {
+  const job = await DB.prepare(
+    'SELECT id, title, jd_text, structured_jd_json, analysis_version, job_description_hash FROM jobs WHERE id = ? AND organization_id = ? LIMIT 1',
+  )
+    .bind(jobId, organizationId)
+    .first<JobRow>();
+  if (!job) return { completed: 0 };
+  const storedAnalysis = safeJson<StructuredJobAnalysis | null>(
+    text(job.structured_jd_json),
+    null,
+  );
+  const analysis =
+    storedAnalysis?.analysis_version === JOB_ANALYSIS_VERSION
+      ? storedAnalysis
+      : analyzeJobStructure(job.jd_text, job.title);
+  const rows = await DB.prepare(
+    "SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version, scores.* FROM candidate_job_scores scores JOIN candidates ON candidates.id = scores.candidate_id LEFT JOIN candidate_resumes ON candidate_resumes.candidate_id = candidates.id AND candidate_resumes.is_current = 1 WHERE scores.job_id = ? AND candidates.organization_id = ? AND scores.status = 'completed' AND (scores.notes_version IS NULL OR scores.notes_version <> ? OR scores.notes_status <> 'completed')",
+  )
+    .bind(jobId, organizationId, RECRUITER_NOTES_VERSION)
+    .all<CandidateRow & Record<string, unknown>>();
+  let completed = 0;
+  for (const row of rows.results) {
+    const notes = buildRecruiterNotes(
+      rowToProfile(row),
+      analysis,
+      storedScore(row),
+    );
+    await DB.prepare(
+      "UPDATE candidate_job_scores SET ai_recruiter_notes_json = ?, notes_version = ?, notes_status = 'completed', notes_updated_at = ? WHERE candidate_id = ? AND job_id = ?",
+    )
+      .bind(
+        JSON.stringify(notes),
+        RECRUITER_NOTES_VERSION,
+        Date.now(),
+        text(row.candidate_id),
+        jobId,
+      )
+      .run();
     completed += 1;
   }
   return { completed };

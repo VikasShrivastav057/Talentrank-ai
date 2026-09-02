@@ -5,6 +5,7 @@ import {
   scoreStructuredCandidate,
 } from '../lib/job-intelligence.ts';
 import type { CandidateProfile } from '../lib/recruiting.ts';
+import { buildRecruiterNotes } from '../lib/recruiter-notes.ts';
 
 function profile(
   title: string,
@@ -324,4 +325,106 @@ void test('incomplete resumes remain pending and never receive a confident score
   assert.equal(score.overall_score, 0);
   assert.equal(score.candidate_category, 'PENDING_REPROCESSING');
   assert.equal(score.match_level, 'Pending Reprocessing');
+});
+
+void test('Security Architect notes explain exact JD evidence and the optional technology gap', () => {
+  const candidate = profile(
+    'Lead Information Security Architect',
+    securityResume,
+    18,
+  );
+  const job = analyzeJobStructure(securityJd, 'Data Security Architect');
+  const score = scoreStructuredCandidate(candidate, job);
+  const notes = buildRecruiterNotes(candidate, job, score);
+  assert.match(notes.whyFit.join(' '), /Data Security Architect/);
+  assert.ok(notes.strongestMatches.includes('Security Architecture'));
+  assert.ok(notes.strongestMatches.includes('RBAC'));
+  assert.equal(
+    notes.requirementAnalysis.find(
+      (item) => item.requirement === 'Microsoft Fabric',
+    )?.status,
+    'Not Clearly Demonstrated',
+  );
+  assert.equal(
+    notes.gaps.find((item) => item.requirement === 'Microsoft Fabric')
+      ?.severity,
+    'Minor Gap',
+  );
+});
+
+void test('developer notes stay specific to the developer JD', () => {
+  const candidate = profile(
+    'Senior Java Software Engineer',
+    developerResume,
+    9,
+  );
+  const job = analyzeJobStructure(developerJd, 'Java Backend Developer');
+  const score = scoreStructuredCandidate(candidate, job);
+  const notes = buildRecruiterNotes(candidate, job, score);
+  assert.match(notes.preview, /Java Backend Developer/);
+  assert.ok(
+    notes.strongestMatches.some((item) =>
+      /Software Engineering|Backend Development|Java/i.test(item),
+    ),
+  );
+  assert.doesNotMatch(notes.whyFit.join(' '), /test automation/i);
+});
+
+void test('QA notes emphasize QA ownership and produce targeted screening questions', () => {
+  const candidate = profile('Quality Engineering Lead', qaResume, 8);
+  const job = analyzeJobStructure(qaJd, 'QA Automation Lead');
+  const score = scoreStructuredCandidate(candidate, job);
+  const notes = buildRecruiterNotes(candidate, job, score);
+  assert.ok(notes.strongestMatches.includes('Test Strategy'));
+  assert.ok(notes.strongestMatches.includes('Test Automation'));
+  assert.ok(notes.screeningQuestions.length >= 3);
+  assert.ok(notes.relevantEvidence.every((item) => item.evidence.length > 10));
+});
+
+void test('a good match keeps missing requirements as validation points instead of invented evidence', () => {
+  const candidate = profile(
+    'Lead Information Security Architect',
+    securityResume.replace(/Microsoft Purview/gi, 'information protection'),
+    18,
+  );
+  const job = analyzeJobStructure(securityJd, 'Data Security Architect');
+  const score = scoreStructuredCandidate(candidate, job);
+  const notes = buildRecruiterNotes(candidate, job, score);
+  const purview = notes.requirementAnalysis.find(
+    (item) => item.requirement === 'Microsoft Purview',
+  );
+  assert.equal(purview?.status, 'Not Clearly Demonstrated');
+  assert.equal(purview?.evidence, 'Not clearly demonstrated in the resume.');
+  assert.ok(
+    notes.screeningQuestions.some((question) => /Microsoft Purview/.test(question)),
+  );
+});
+
+void test('adjacent developer notes reject misleading QA fit and differ by job', () => {
+  const candidate = profile(
+    'Senior Java Software Engineer',
+    developerResume,
+    9,
+  );
+  const developerJob = analyzeJobStructure(
+    developerJd,
+    'Java Backend Developer',
+  );
+  const qaJob = analyzeJobStructure(qaJd, 'QA Automation Lead');
+  const developerNotes = buildRecruiterNotes(
+    candidate,
+    developerJob,
+    scoreStructuredCandidate(candidate, developerJob),
+  );
+  const qaNotes = buildRecruiterNotes(
+    candidate,
+    qaJob,
+    scoreStructuredCandidate(candidate, qaJob),
+  );
+  assert.notEqual(developerNotes.preview, qaNotes.preview);
+  assert.equal(qaNotes.recommendation, 'Not Recommended');
+  assert.match(qaNotes.whyFit[0], /not a strong functional match/i);
+  assert.ok(
+    qaNotes.risks.some((risk) => /function|profession/i.test(risk)),
+  );
 });

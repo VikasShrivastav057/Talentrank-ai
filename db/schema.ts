@@ -292,6 +292,12 @@ export const candidateJobScores = sqliteTable(
       .default('NOT_RECOMMENDED'),
     explanation: text('explanation'),
     potentialGap: text('potential_gap'),
+    aiRecruiterNotesJson: text('ai_recruiter_notes_json')
+      .notNull()
+      .default('{}'),
+    notesVersion: text('notes_version'),
+    notesStatus: text('notes_status').notNull().default('pending'),
+    notesUpdatedAt: integer('notes_updated_at'),
     scoredAt: integer('scored_at').notNull(),
   },
   (table) => [

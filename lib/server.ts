@@ -152,6 +152,10 @@ export async function ensureCoreTables() {
     ['candidate_category', "TEXT NOT NULL DEFAULT 'NOT_RECOMMENDED'"],
     ['explanation', 'TEXT'],
     ['potential_gap', 'TEXT'],
+    ['ai_recruiter_notes_json', "TEXT NOT NULL DEFAULT '{}'"],
+    ['notes_version', 'TEXT'],
+    ['notes_status', "TEXT NOT NULL DEFAULT 'pending'"],
+    ['notes_updated_at', 'INTEGER'],
   ];
   const processingDefinitions = [
     ['stage', "TEXT NOT NULL DEFAULT 'queued'"],
