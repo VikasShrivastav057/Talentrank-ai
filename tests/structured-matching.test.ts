@@ -60,6 +60,14 @@ const developerJd = `
 Senior Java Backend Developer. 7+ years required. Design and develop Java and Spring Boot microservices, production REST APIs, backend services and cloud-deployed software applications.
 `;
 
+const architectResume = `
+Principal Software Architect with 15 years of experience. Defined enterprise-wide target-state architecture and reference architecture across multiple systems. Owned platform architecture decisions, non-functional requirements, technology selection and architecture governance. Established architecture standards and led architecture reviews across multiple application teams. Directed solution architecture roadmaps for scalability, reliability and availability. Java, Spring Boot and microservices.
+`;
+
+const architectJd = `
+Principal Software Architect. 12+ years required. Own enterprise-wide target-state software architecture across multiple systems. Define reference architecture, non-functional requirements, technology selection, architecture standards and governance. Lead architecture reviews and solution roadmaps for Java and Spring Boot platforms.
+`;
+
 void test('real Security Architect JD extracts profession-first critical requirements', () => {
   const analysis = analyzeJobStructure(securityJd, 'Data Security Architect');
   assert.equal(analysis.career_classification.primaryDomainId, 'cybersecurity');
@@ -79,20 +87,55 @@ void test('Security Architect scores highly for aligned security JD without opti
   assert.ok(result.overall_score >= 80, `received ${result.overall_score}`);
   assert.ok(result.matched_skills.includes('RBAC'));
   assert.equal(
-    result.requirement_results?.find((item) => item.requirement === 'Microsoft Fabric')?.status,
+    result.requirement_results?.find(
+      (item) => item.requirement === 'Microsoft Fabric',
+    )?.status,
     'not_found',
   );
 });
 
 void test('wrong-career pairs are capped and cannot become strong matches', () => {
-  const security = profile('Lead Information Security Architect', securityResume, 18);
+  const security = profile(
+    'Lead Information Security Architect',
+    securityResume,
+    18,
+  );
   const qa = profile('Quality Engineering Lead', qaResume, 8);
-  const developer = profile('Senior Java Software Engineer', developerResume, 9);
-  assert.ok(scoreStructuredCandidate(security, analyzeJobStructure(qaJd, 'QA Automation Lead')).overall_score <= 35);
-  assert.ok(scoreStructuredCandidate(security, analyzeJobStructure(developerJd, 'Java Developer')).overall_score <= 35);
-  assert.ok(scoreStructuredCandidate(qa, analyzeJobStructure(securityJd, 'Data Security Architect')).overall_score <= 35);
-  assert.ok(scoreStructuredCandidate(developer, analyzeJobStructure(securityJd, 'Data Security Architect')).overall_score <= 35);
-  assert.ok(scoreStructuredCandidate(developer, analyzeJobStructure(qaJd, 'QA Automation Lead')).overall_score <= 35);
+  const developer = profile(
+    'Senior Java Software Engineer',
+    developerResume,
+    9,
+  );
+  assert.ok(
+    scoreStructuredCandidate(
+      security,
+      analyzeJobStructure(qaJd, 'QA Automation Lead'),
+    ).overall_score <= 35,
+  );
+  assert.ok(
+    scoreStructuredCandidate(
+      security,
+      analyzeJobStructure(developerJd, 'Java Developer'),
+    ).overall_score <= 35,
+  );
+  assert.ok(
+    scoreStructuredCandidate(
+      qa,
+      analyzeJobStructure(securityJd, 'Data Security Architect'),
+    ).overall_score <= 35,
+  );
+  assert.ok(
+    scoreStructuredCandidate(
+      developer,
+      analyzeJobStructure(securityJd, 'Data Security Architect'),
+    ).overall_score <= 35,
+  );
+  assert.ok(
+    scoreStructuredCandidate(
+      developer,
+      analyzeJobStructure(qaJd, 'QA Automation Lead'),
+    ).overall_score <= 35,
+  );
 });
 
 void test('genuine QA and developer candidates remain strong in their professions', () => {
@@ -105,5 +148,68 @@ void test('genuine QA and developer candidates remain strong in their profession
     analyzeJobStructure(developerJd, 'Java Backend Developer'),
   );
   assert.ok(qa.overall_score >= 80, `QA received ${qa.overall_score}`);
-  assert.ok(developer.overall_score >= 70, `developer received ${developer.overall_score}`);
+  assert.ok(
+    developer.overall_score >= 70,
+    `developer received ${developer.overall_score}`,
+  );
+});
+
+void test('developer and architect role levels do not collapse into one ranking', () => {
+  const developer = profile('Senior Java Developer', developerResume, 9);
+  const architect = profile(
+    'Principal Software Architect',
+    architectResume,
+    15,
+  );
+  const architectJob = analyzeJobStructure(
+    architectJd,
+    'Principal Software Architect',
+  );
+  const developerJob = analyzeJobStructure(
+    developerJd,
+    'Senior Java Backend Developer',
+  );
+  const developerForArchitect = scoreStructuredCandidate(
+    developer,
+    architectJob,
+  );
+  const architectForArchitect = scoreStructuredCandidate(
+    architect,
+    architectJob,
+  );
+  const developerForDeveloper = scoreStructuredCandidate(
+    developer,
+    developerJob,
+  );
+  assert.ok(developerForArchitect.overall_score <= 69);
+  assert.ok(architectForArchitect.overall_score >= 80);
+  assert.ok(developerForDeveloper.overall_score >= 70);
+  assert.ok(
+    architectForArchitect.overall_score > developerForArchitect.overall_score,
+  );
+});
+
+void test('four-by-four career matrix only promotes aligned professions', () => {
+  const candidates = [
+    profile('Lead Information Security Architect', securityResume, 18),
+    profile('Quality Engineering Lead', qaResume, 8),
+    profile('Senior Java Developer', developerResume, 9),
+    profile('Principal Software Architect', architectResume, 15),
+  ];
+  const jobs = [
+    analyzeJobStructure(securityJd, 'Data Security Architect'),
+    analyzeJobStructure(qaJd, 'QA Automation Lead'),
+    analyzeJobStructure(developerJd, 'Senior Java Backend Developer'),
+    analyzeJobStructure(architectJd, 'Principal Software Architect'),
+  ];
+  const matrix = candidates.map((candidate) =>
+    jobs.map((job) => scoreStructuredCandidate(candidate, job).overall_score),
+  );
+  assert.ok(matrix[0][0] >= 80);
+  assert.ok(matrix[1][1] >= 80);
+  assert.ok(matrix[2][2] >= 70);
+  assert.ok(matrix[3][3] >= 80);
+  assert.ok(matrix[0][1] <= 35 && matrix[0][2] <= 35);
+  assert.ok(matrix[1][0] <= 35 && matrix[1][2] <= 35);
+  assert.ok(matrix[2][0] <= 35 && matrix[2][1] <= 35 && matrix[2][3] <= 69);
 });

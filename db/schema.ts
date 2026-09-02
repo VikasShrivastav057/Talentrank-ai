@@ -57,6 +57,19 @@ export const candidates = sqliteTable(
     relatedRolesJson: text('related_roles_json').notNull().default('[]'),
     domainStrengthsJson: text('domain_strengths_json').notNull().default('[]'),
     architectureLevel: text('architecture_level'),
+    architectureOwnershipLevel: integer('architecture_ownership_level')
+      .notNull()
+      .default(0),
+    primaryRoleConfidence: integer('primary_role_confidence')
+      .notNull()
+      .default(0),
+    developerStrength: integer('developer_strength').notNull().default(0),
+    architectStrength: integer('architect_strength').notNull().default(0),
+    seniority: text('seniority'),
+    leadershipLevel: text('leadership_level'),
+    classificationReasonJson: text('classification_reason_json')
+      .notNull()
+      .default('[]'),
     classificationVersion: text('classification_version'),
     classificationDataJson: text('classification_data_json')
       .notNull()
@@ -134,6 +147,10 @@ export const jobs = sqliteTable(
     structuredJdJson: text('structured_jd_json').notNull().default('{}'),
     jobFamily: text('job_family'),
     primaryRole: text('primary_role'),
+    roleType: text('role_type'),
+    requiredArchitectureLevel: integer('required_architecture_level')
+      .notNull()
+      .default(0),
     criticalRequirementsJson: text('critical_requirements_json')
       .notNull()
       .default('[]'),

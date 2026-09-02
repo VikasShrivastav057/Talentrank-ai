@@ -40,13 +40,13 @@ export type CandidateScore = {
   match_level?: string;
   detailed_breakdown?: {
     domain: number;
+    roleAlignment: number;
     critical: number;
     responsibilities: number;
-    architecture: number;
+    architectureRole: number;
     technical: number;
-    experience: number;
+    seniority: number;
     industryRegulatory: number;
-    important: number;
   };
   requirement_results?: Array<{
     requirement: string;

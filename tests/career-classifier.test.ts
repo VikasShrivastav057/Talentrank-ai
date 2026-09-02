@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyCareer, classifyJob, domainCompatibility } from '../lib/career-classifier.ts';
+import {
+  classifyCareer,
+  classifyJob,
+  domainCompatibility,
+} from '../lib/career-classifier.ts';
 
 const securityResume = `
 Senior Security Architect
@@ -31,23 +35,60 @@ void test('security architect has a security identity and credible related roles
 
 void test('security architect is compatible with data security and gated from QA', () => {
   const candidate = classifyCareer(securityResume, 'Senior Security Architect');
-  const securityJob = classifyJob('Architect enterprise data security, IAM, RBAC, security governance, Microsoft security, regulatory controls and access architecture.', 'Data Security Architect');
-  const qaJob = classifyJob('Lead software QA strategy using Selenium, Playwright, Cypress, API testing, regression testing and automation framework development.', 'Quality Engineering Lead');
+  const securityJob = classifyJob(
+    'Architect enterprise data security, IAM, RBAC, security governance, Microsoft security, regulatory controls and access architecture.',
+    'Data Security Architect',
+  );
+  const qaJob = classifyJob(
+    'Lead software QA strategy using Selenium, Playwright, Cypress, API testing, regression testing and automation framework development.',
+    'Quality Engineering Lead',
+  );
   assert.ok(domainCompatibility(candidate, securityJob) >= 85);
   assert.ok(domainCompatibility(candidate, qaJob) < 55);
 });
 
 void test('genuine quality engineering leader remains a strong QA profile', () => {
   const candidate = classifyCareer(qaResume, 'Quality Engineering Lead');
-  const qaJob = classifyJob('Lead software QA strategy using Selenium, Playwright, Cypress, API testing, regression testing and automation framework development.', 'Quality Engineering Lead');
+  const qaJob = classifyJob(
+    'Lead software QA strategy using Selenium, Playwright, Cypress, API testing, regression testing and automation framework development.',
+    'Quality Engineering Lead',
+  );
   assert.equal(candidate.primaryDomainId, 'quality_engineering');
   assert.match(candidate.primaryRole, /Quality Engineering/i);
   assert.ok(domainCompatibility(candidate, qaJob) >= 85);
 });
 
 void test('developer with supporting test work is not routed as a QA specialist', () => {
-  const candidate = classifyCareer(developerResume, 'Senior Full-Stack Software Engineer');
-  const qaJob = classifyJob('Own QA strategy, Selenium automation frameworks, regression testing, test planning and defect management.', 'QA Automation Lead');
+  const candidate = classifyCareer(
+    developerResume,
+    'Senior Full-Stack Software Engineer',
+  );
+  const qaJob = classifyJob(
+    'Own QA strategy, Selenium automation frameworks, regression testing, test planning and defect management.',
+    'QA Automation Lead',
+  );
   assert.equal(candidate.primaryDomainId, 'software_engineering');
   assert.ok(domainCompatibility(candidate, qaJob) < 55);
+});
+
+void test('senior Java developer with component design remains a developer', () => {
+  const resume = `Senior Java Developer with 11 years of experience. Designed and implemented Spring Boot microservices, REST APIs, database schemas and application modules. Developed production code, reviewed pull requests, fixed defects and deployed services. Contributed to technical design and worked with solution architects.`;
+  const result = classifyCareer(resume, 'Senior Java Developer');
+  assert.equal(result.primaryDomainId, 'software_engineering');
+  assert.match(
+    result.primaryRole,
+    /Senior Java Developer|Senior Software Engineer/,
+  );
+  assert.ok(!/Architect/.test(result.primaryRole));
+  assert.ok(result.architectureOwnershipLevel <= 2);
+  assert.ok(result.developerStrength > result.architectStrength);
+});
+
+void test('genuine software architect requires repeated cross-system ownership', () => {
+  const resume = `Principal Software Architect with 15 years of experience. Defined enterprise-wide target-state architecture and reference architecture across multiple systems. Owned platform architecture decisions, non-functional requirements, technology selection and architecture governance. Established architecture standards and led architecture reviews across multiple application teams. Directed solution architecture roadmaps for scalability, reliability and availability.`;
+  const result = classifyCareer(resume, 'Principal Software Architect');
+  assert.equal(result.primaryDomainId, 'software_engineering');
+  assert.equal(result.primaryRole, 'Software Architect');
+  assert.ok(result.architectureOwnershipLevel >= 4);
+  assert.ok(result.architectStrength >= 75);
 });

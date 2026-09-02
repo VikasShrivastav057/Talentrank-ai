@@ -67,7 +67,7 @@ async function persistCandidateClassification(
     profile.current_title,
   );
   await DB.prepare(
-    'UPDATE candidates SET primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, classification_version = ?, classification_data_json = ?, updated_at = ? WHERE id = ?',
+    'UPDATE candidates SET primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, architecture_ownership_level = ?, primary_role_confidence = ?, developer_strength = ?, architect_strength = ?, seniority = ?, leadership_level = ?, classification_reason_json = ?, classification_version = ?, classification_data_json = ?, updated_at = ? WHERE id = ?',
   )
     .bind(
       classification.primaryRole,
@@ -75,6 +75,13 @@ async function persistCandidateClassification(
       JSON.stringify(classification.relatedRoles),
       JSON.stringify(classification.domainStrengths),
       classification.architectureLevel,
+      classification.architectureOwnershipLevel,
+      classification.primaryRoleConfidence,
+      classification.developerStrength,
+      classification.architectStrength,
+      classification.seniority,
+      classification.leadershipLevel,
+      JSON.stringify(classification.classificationReasons),
       classification.version,
       JSON.stringify(classification),
       Date.now(),
@@ -125,7 +132,7 @@ async function saveMatch(
 async function analyzeAndPersistJob(DB: Database, job: JobRow) {
   const analysis = analyzeJobStructure(job.jd_text, job.title);
   await DB.prepare(
-    'UPDATE jobs SET structured_jd_json = ?, required_skills_json = ?, preferred_skills_json = ?, job_family = ?, primary_role = ?, critical_requirements_json = ?, important_requirements_json = ?, optional_requirements_json = ?, analysis_version = ?, matching_status = ?, matching_error = NULL, updated_at = ? WHERE id = ?',
+    'UPDATE jobs SET structured_jd_json = ?, required_skills_json = ?, preferred_skills_json = ?, job_family = ?, primary_role = ?, role_type = ?, required_architecture_level = ?, critical_requirements_json = ?, important_requirements_json = ?, optional_requirements_json = ?, analysis_version = ?, matching_status = ?, matching_error = NULL, updated_at = ? WHERE id = ?',
   )
     .bind(
       JSON.stringify(analysis),
@@ -133,6 +140,8 @@ async function analyzeAndPersistJob(DB: Database, job: JobRow) {
       JSON.stringify(analysis.important_requirements),
       analysis.job_family,
       analysis.primary_role,
+      analysis.role_type,
+      analysis.required_architecture_level,
       JSON.stringify(analysis.critical_requirements),
       JSON.stringify(analysis.important_requirements),
       JSON.stringify(analysis.optional_requirements),
@@ -168,15 +177,18 @@ export async function matchJobAgainstTalentPool(
     try {
       const profile = rowToProfile(row);
       await persistCandidateClassification(DB, row, profile);
-      await saveMatch(DB, row.id, job.id, scoreStructuredCandidate(profile, analysis));
+      await saveMatch(
+        DB,
+        row.id,
+        job.id,
+        scoreStructuredCandidate(profile, analysis),
+      );
       completed += 1;
     } catch {
       failed += 1;
     }
   }
-  await DB.prepare(
-    'DELETE FROM applications WHERE job_id = ? AND source = ?',
-  )
+  await DB.prepare('DELETE FROM applications WHERE job_id = ? AND source = ?')
     .bind(job.id, 'Talent pool scoring backfill')
     .run();
   await DB.prepare(
@@ -203,7 +215,8 @@ export async function matchCandidateAgainstActiveJobs(
   )
     .bind(candidateId, organizationId)
     .first<CandidateRow>();
-  if (!candidate) throw new Error('Candidate not found after resume processing.');
+  if (!candidate)
+    throw new Error('Candidate not found after resume processing.');
   const profile = rowToProfile(candidate);
   await persistCandidateClassification(DB, candidate, profile);
   const jobs = await DB.prepare(
@@ -214,7 +227,12 @@ export async function matchCandidateAgainstActiveJobs(
   let completed = 0;
   for (const job of jobs.results) {
     const analysis = analyzeJobStructure(job.jd_text, job.title);
-    await saveMatch(DB, candidate.id, job.id, scoreStructuredCandidate(profile, analysis));
+    await saveMatch(
+      DB,
+      candidate.id,
+      job.id,
+      scoreStructuredCandidate(profile, analysis),
+    );
     completed += 1;
   }
   return { completed };

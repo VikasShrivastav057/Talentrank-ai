@@ -1,0 +1,12 @@
+ALTER TABLE candidates ADD COLUMN architecture_ownership_level INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE candidates ADD COLUMN primary_role_confidence INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE candidates ADD COLUMN developer_strength INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE candidates ADD COLUMN architect_strength INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE candidates ADD COLUMN seniority TEXT;
+ALTER TABLE candidates ADD COLUMN leadership_level TEXT;
+ALTER TABLE candidates ADD COLUMN classification_reason_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE jobs ADD COLUMN role_type TEXT;
+ALTER TABLE jobs ADD COLUMN required_architecture_level INTEGER NOT NULL DEFAULT 0;
+UPDATE candidates SET classification_version = NULL;
+UPDATE jobs SET analysis_version = NULL, matching_status = 'pending';
+UPDATE candidate_job_scores SET scoring_version = NULL, status = 'pending';

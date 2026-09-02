@@ -1,14 +1,11 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { analyzeJobDescription } from '@/lib/openai';
-import {
-  createId,
-  ensureCoreTables,
-  getBindings,
-} from '@/lib/server';
+import { createId, ensureCoreTables, getBindings } from '@/lib/server';
 import { getSessionUser } from '@/lib/auth';
 import { matchJobAgainstTalentPool } from '@/lib/matching-engine';
 import { safeJson } from '@/lib/recruiting';
+import { JOB_ANALYSIS_VERSION } from '@/lib/job-intelligence';
 
 const jobInput = z.object({
   title: z.string().min(2),
@@ -67,48 +64,48 @@ export async function GET(request: Request) {
     await seedDefaultJob(user.organization_id);
     const DB = getBindings().DB;
     const pendingJobs = await DB.prepare(
-      "SELECT id FROM jobs WHERE organization_id = ? AND status = 'Open' AND (matching_status = 'pending' OR analysis_version IS NULL OR analysis_version <> 'structured-jd-v3')",
+      "SELECT id FROM jobs WHERE organization_id = ? AND status = 'Open' AND (matching_status = 'pending' OR analysis_version IS NULL OR analysis_version <> ?)",
     )
-      .bind(user.organization_id)
+      .bind(user.organization_id, JOB_ANALYSIS_VERSION)
       .all<{ id: string }>();
     for (const pendingJob of pendingJobs.results)
       await matchJobAgainstTalentPool(DB, user.organization_id, pendingJob.id);
     const rows = await DB.prepare(
-        `SELECT jobs.*, COUNT(DISTINCT CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.domain_match_score >= 55 AND candidate_job_scores.overall_score >= 60 THEN candidate_job_scores.candidate_id END) AS applicants, SUM(CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.overall_score >= 80 AND candidate_job_scores.domain_match_score >= 70 THEN 1 ELSE 0 END) AS strong_matches FROM jobs LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id LEFT JOIN candidates ON candidates.id = candidate_job_scores.candidate_id AND candidates.organization_id = jobs.organization_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC`,
-      )
+      `SELECT jobs.*, COUNT(DISTINCT CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.domain_match_score >= 55 AND candidate_job_scores.overall_score >= 60 THEN candidate_job_scores.candidate_id END) AS applicants, SUM(CASE WHEN candidates.id IS NOT NULL AND candidate_job_scores.overall_score >= 80 AND candidate_job_scores.domain_match_score >= 70 THEN 1 ELSE 0 END) AS strong_matches FROM jobs LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id LEFT JOIN candidates ON candidates.id = candidate_job_scores.candidate_id AND candidates.organization_id = jobs.organization_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC`,
+    )
       .bind(user.organization_id)
       .all<Record<string, unknown>>();
     const jobs = rows.results.map((row) => ({
-          id: row.id,
-          title: row.title,
-          client: row.client ?? '',
-          location: row.location ?? '',
-          employmentType: row.employment_type ?? '',
-          minimumExperience: Number(row.minimum_experience ?? 0),
-          jdText: row.jd_text,
-          requiredSkills: JSON.parse(
-            typeof row.required_skills_json === 'string'
-              ? row.required_skills_json
-              : '[]',
-          ),
-          preferredSkills: JSON.parse(
-            typeof row.preferred_skills_json === 'string'
-              ? row.preferred_skills_json
-              : '[]',
-          ),
-          jobFamily: row.job_family ?? '',
-          primaryRole: row.primary_role ?? '',
-          criticalRequirements: safeJson(row.critical_requirements_json, []),
-          importantRequirements: safeJson(row.important_requirements_json, []),
-          optionalRequirements: safeJson(row.optional_requirements_json, []),
-          matchingStatus: row.matching_status ?? 'pending',
-          matchingError: row.matching_error ?? null,
-          lastMatchedAt: Number(row.last_matched_at ?? 0),
-          applicants: Number(row.applicants ?? 0),
-          strongMatches: Number(row.strong_matches ?? 0),
-          status: row.status,
-          updatedAt: Number(row.updated_at),
-        }));
+      id: row.id,
+      title: row.title,
+      client: row.client ?? '',
+      location: row.location ?? '',
+      employmentType: row.employment_type ?? '',
+      minimumExperience: Number(row.minimum_experience ?? 0),
+      jdText: row.jd_text,
+      requiredSkills: JSON.parse(
+        typeof row.required_skills_json === 'string'
+          ? row.required_skills_json
+          : '[]',
+      ),
+      preferredSkills: JSON.parse(
+        typeof row.preferred_skills_json === 'string'
+          ? row.preferred_skills_json
+          : '[]',
+      ),
+      jobFamily: row.job_family ?? '',
+      primaryRole: row.primary_role ?? '',
+      criticalRequirements: safeJson(row.critical_requirements_json, []),
+      importantRequirements: safeJson(row.important_requirements_json, []),
+      optionalRequirements: safeJson(row.optional_requirements_json, []),
+      matchingStatus: row.matching_status ?? 'pending',
+      matchingError: row.matching_error ?? null,
+      lastMatchedAt: Number(row.last_matched_at ?? 0),
+      applicants: Number(row.applicants ?? 0),
+      strongMatches: Number(row.strong_matches ?? 0),
+      status: row.status,
+      updatedAt: Number(row.updated_at),
+    }));
     return NextResponse.json({ ok: true, jobs });
   } catch (error) {
     return NextResponse.json(
@@ -161,7 +158,12 @@ export async function POST(request: Request) {
       user.organization_id,
       id,
     );
-    return NextResponse.json({ ok: true, id, analysis: matching.analysis, matching });
+    return NextResponse.json({
+      ok: true,
+      id,
+      analysis: matching.analysis,
+      matching,
+    });
   } catch (error) {
     return NextResponse.json(
       {
@@ -181,7 +183,9 @@ export async function PATCH(request: Request) {
         { ok: false, error: 'Sign in required.' },
         { status: 401 },
       );
-    const input = z.object({ jobId: z.string().min(1), action: z.literal('rerun') }).parse(await request.json());
+    const input = z
+      .object({ jobId: z.string().min(1), action: z.literal('rerun') })
+      .parse(await request.json());
     await ensureCoreTables();
     const matching = await matchJobAgainstTalentPool(
       getBindings().DB,
@@ -193,7 +197,8 @@ export async function PATCH(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : 'Unable to re-run matching',
+        error:
+          error instanceof Error ? error.message : 'Unable to re-run matching',
       },
       { status: 400 },
     );

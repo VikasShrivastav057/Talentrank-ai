@@ -94,6 +94,14 @@ type Candidate = {
   relatedRoles: string[];
   domainStrengths: Array<{ domainId: string; domain: string; score: number }>;
   architectureLevel: string;
+  architectureOwnershipLevel: number;
+  primaryRoleConfidence: number;
+  developerStrength: number;
+  architectStrength: number;
+  seniority: string;
+  leadershipLevel: string;
+  roleType: string;
+  classificationReasons: string[];
   source: string;
   updatedAt: number;
   scoreBreakdown?: Record<string, number> | null;
@@ -175,7 +183,13 @@ type DashboardData = {
 };
 
 const emptyDashboard: DashboardData = {
-  metrics: { totalCandidates: 0, totalJobs: 0, activeJobs: 0, resumesProcessed: 0, strongMatches: 0 },
+  metrics: {
+    totalCandidates: 0,
+    totalJobs: 0,
+    activeJobs: 0,
+    resumesProcessed: 0,
+    strongMatches: 0,
+  },
   strongMatches: [],
 };
 
@@ -225,7 +239,8 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [globalQuery, setGlobalQuery] = useState('');
-  const [dashboardData, setDashboardData] = useState<DashboardData>(emptyDashboard);
+  const [dashboardData, setDashboardData] =
+    useState<DashboardData>(emptyDashboard);
 
   useEffect(() => {
     fetch('/api/auth/session')
@@ -241,62 +256,65 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
       .finally(() => setAuthLoading(false));
   }, [router]);
 
-  const refreshCandidates = useCallback(
-    async (jobId: string) => {
-      const response = await fetch(
-        `/api/candidates${jobId ? `?jobId=${encodeURIComponent(jobId)}` : ''}`,
-      );
-      if (!response.ok) return;
-      const data = (await response.json()) as { candidates?: Candidate[] };
-      setCandidateList(data.candidates ?? []);
-    },
-    [],
-  );
+  const refreshCandidates = useCallback(async (jobId: string) => {
+    const response = await fetch(
+      `/api/candidates${jobId ? `?jobId=${encodeURIComponent(jobId)}` : ''}`,
+    );
+    if (!response.ok) return;
+    const data = (await response.json()) as { candidates?: Candidate[] };
+    setCandidateList(data.candidates ?? []);
+  }, []);
 
-  const refreshData = useCallback(async (preferredJobId = '') => {
-    if (!user) return;
-    setDataLoading(true);
-    try {
-      const knownJobId = preferredJobId || activeJobIdRef.current;
-      const neutralCandidateView =
-        initialView === 'talent' || initialView === 'processed';
-      const earlyCandidateRequest =
-        neutralCandidateView || knownJobId
-          ? refreshCandidates(neutralCandidateView ? '' : knownJobId)
-          : null;
-      const response = await fetch('/api/jobs');
-      const data = (await response.json()) as { jobs?: Job[]; error?: string };
-      if (!response.ok) throw new Error(data.error);
-      const nextJobs = data.jobs ?? [];
-      setJobList(nextJobs);
-      const dashboardResponse = await fetch('/api/dashboard');
-      if (dashboardResponse.ok)
-        setDashboardData((await dashboardResponse.json()) as DashboardData);
-      const nextJobId =
-        preferredJobId || activeJobIdRef.current || nextJobs[0]?.id || '';
-      if (nextJobId !== activeJobIdRef.current) {
-        activeJobIdRef.current = nextJobId;
-        setActiveJobId(nextJobId);
-      }
-      if (earlyCandidateRequest) await earlyCandidateRequest;
-      else await refreshCandidates(nextJobId);
-      if (nextJobId) {
-        const refreshedJobs = await fetch('/api/jobs');
-        if (refreshedJobs.ok) {
-          const refreshed = (await refreshedJobs.json()) as { jobs?: Job[] };
-          setJobList(refreshed.jobs ?? nextJobs);
+  const refreshData = useCallback(
+    async (preferredJobId = '') => {
+      if (!user) return;
+      setDataLoading(true);
+      try {
+        const knownJobId = preferredJobId || activeJobIdRef.current;
+        const neutralCandidateView =
+          initialView === 'talent' || initialView === 'processed';
+        const earlyCandidateRequest =
+          neutralCandidateView || knownJobId
+            ? refreshCandidates(neutralCandidateView ? '' : knownJobId)
+            : null;
+        const response = await fetch('/api/jobs');
+        const data = (await response.json()) as {
+          jobs?: Job[];
+          error?: string;
+        };
+        if (!response.ok) throw new Error(data.error);
+        const nextJobs = data.jobs ?? [];
+        setJobList(nextJobs);
+        const dashboardResponse = await fetch('/api/dashboard');
+        if (dashboardResponse.ok)
+          setDashboardData((await dashboardResponse.json()) as DashboardData);
+        const nextJobId =
+          preferredJobId || activeJobIdRef.current || nextJobs[0]?.id || '';
+        if (nextJobId !== activeJobIdRef.current) {
+          activeJobIdRef.current = nextJobId;
+          setActiveJobId(nextJobId);
         }
+        if (earlyCandidateRequest) await earlyCandidateRequest;
+        else await refreshCandidates(nextJobId);
+        if (nextJobId) {
+          const refreshedJobs = await fetch('/api/jobs');
+          if (refreshedJobs.ok) {
+            const refreshed = (await refreshedJobs.json()) as { jobs?: Job[] };
+            setJobList(refreshed.jobs ?? nextJobs);
+          }
+        }
+      } catch (error) {
+        setNotice(
+          error instanceof Error
+            ? error.message
+            : 'Unable to load recruiting data.',
+        );
+      } finally {
+        setDataLoading(false);
       }
-    } catch (error) {
-      setNotice(
-        error instanceof Error
-          ? error.message
-          : 'Unable to load recruiting data.',
-      );
-    } finally {
-      setDataLoading(false);
-    }
-  }, [user, initialView, refreshCandidates]);
+    },
+    [user, initialView, refreshCandidates],
+  );
 
   useEffect(() => {
     if (user) queueMicrotask(() => void refreshData());
@@ -319,9 +337,7 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
     setActiveJobId(jobId);
     setRankingMinScore(minimumScore);
     setView('candidates');
-    router.push(
-      `/jobs/${encodeURIComponent(jobId)}?minScore=${minimumScore}`,
-    );
+    router.push(`/jobs/${encodeURIComponent(jobId)}?minScore=${minimumScore}`);
     void refreshCandidates(jobId);
   }
 
@@ -379,7 +395,8 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
           ))}
           {user.role === 'admin' && (
             <button className="nav-item" onClick={() => router.push('/admin')}>
-              <ShieldCheck size={18} /><span>Administration</span>
+              <ShieldCheck size={18} />
+              <span>Administration</span>
             </button>
           )}
         </nav>
@@ -496,7 +513,8 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
                 body: JSON.stringify({ jobId: activeJobId, action: 'rerun' }),
               });
               const payload = (await response.json()) as { error?: string };
-              if (!response.ok) setNotice(payload.error ?? 'Matching could not be completed.');
+              if (!response.ok)
+                setNotice(payload.error ?? 'Matching could not be completed.');
               else {
                 setNotice('Matching completed against the latest Talent Pool.');
                 await refreshData(activeJobId);
@@ -505,7 +523,12 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
             }}
           />
         )}
-        {view === 'processed' && <ProcessedResumes candidates={candidateList} onCandidate={openCandidate} />}
+        {view === 'processed' && (
+          <ProcessedResumes
+            candidates={candidateList}
+            onCandidate={openCandidate}
+          />
+        )}
         {view === 'strong-matches' && (
           <StrongMatchesView
             matches={dashboardData.strongMatches}
@@ -525,6 +548,11 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
           initialTab={selectedTab}
           onClose={() => setSelected(null)}
           setNotice={setNotice}
+          canReanalyze={user.role === 'admin'}
+          onReanalyzed={async () => {
+            setSelected(null);
+            await refreshCandidates(view === 'candidates' ? activeJobId : '');
+          }}
         />
       )}
       {showJobForm && (
@@ -535,7 +563,9 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
             activeJobIdRef.current = job.id;
             setActiveJobId(job.id);
             setShowJobForm(false);
-            setNotice('Job created and the complete Talent Pool has been matched automatically.');
+            setNotice(
+              'Job created and the complete Talent Pool has been matched automatically.',
+            );
             void refreshData(job.id);
           }}
         />
@@ -789,40 +819,48 @@ function CandidateTable({
                   </span>
                 </div>
               </td>
-              <td><b>{candidate.primaryRole}</b></td>
-              <td><span className="domain-label">{candidate.primaryDomain}</span></td>
-              {showJobScore && <td aria-label={`JD match ${candidate.score || 'not scored'}`}>
-                <div className="score-cell">
-                  <span
-                    className={
-                      candidate.score >= 90
-                        ? 'score excellent-score'
-                        : candidate.score >= 70
-                          ? 'score strong-score'
-                          : 'score review-score'
-                    }
-                  >
-                    {candidate.score || '—'}
-                  </span>
-                  <span>
-                    <b>
-                      {candidate.score >= 90
-                        ? 'Excellent match'
-                        : candidate.score >= 80
-                          ? 'Strong match'
+              <td>
+                <b>{candidate.primaryRole}</b>
+              </td>
+              <td>
+                <span className="domain-label">{candidate.primaryDomain}</span>
+              </td>
+              {showJobScore && (
+                <td aria-label={`JD match ${candidate.score || 'not scored'}`}>
+                  <div className="score-cell">
+                    <span
+                      className={
+                        candidate.score >= 90
+                          ? 'score excellent-score'
                           : candidate.score >= 70
-                            ? 'Good match'
-                            : candidate.score >= 60
-                              ? 'Potential match'
-                              : candidate.score
-                                ? 'Weak match'
-                            : 'Not scored'}
-                    </b>
-                    <small>Evidence based</small>
-                  </span>
-                </div>
-              </td>}
-              <td>{candidate.experience || candidate.relevantExperience || 0} yrs</td>
+                            ? 'score strong-score'
+                            : 'score review-score'
+                      }
+                    >
+                      {candidate.score || '—'}
+                    </span>
+                    <span>
+                      <b>
+                        {candidate.score >= 90
+                          ? 'Excellent match'
+                          : candidate.score >= 80
+                            ? 'Strong match'
+                            : candidate.score >= 70
+                              ? 'Good match'
+                              : candidate.score >= 60
+                                ? 'Potential match'
+                                : candidate.score
+                                  ? 'Weak match'
+                                  : 'Not scored'}
+                      </b>
+                      <small>Evidence based</small>
+                    </span>
+                  </div>
+                </td>
+              )}
+              <td>
+                {candidate.experience || candidate.relevantExperience || 0} yrs
+              </td>
               {!showJobScore && <td>{candidate.location}</td>}
               <td>
                 <div className="role-fit-list">
@@ -880,13 +918,39 @@ function CandidateTable({
                   </span>
                 </button>
               </td>
-              {showJobScore && <td>
-                <span className="missing">
-                  {candidate.missing[0] ?? 'None flagged'}
-                </span>
-              </td>}
-              {!showJobScore && <td><button type="button" className="insight-button" onClick={(event) => { event.stopPropagation(); onCandidate(candidate, 'resume'); }}><FileText size={14}/><span><b>View resume</b><small>{candidate.resumes[0]?.filename ?? 'Stored profile'}</small></span></button></td>}
-              {!showJobScore && <td><b>{new Date(candidate.updatedAt).toLocaleDateString()}</b><small className="table-subtext">{candidate.source}</small></td>}
+              {showJobScore && (
+                <td>
+                  <span className="missing">
+                    {candidate.missing[0] ?? 'None flagged'}
+                  </span>
+                </td>
+              )}
+              {!showJobScore && (
+                <td>
+                  <button
+                    type="button"
+                    className="insight-button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onCandidate(candidate, 'resume');
+                    }}
+                  >
+                    <FileText size={14} />
+                    <span>
+                      <b>View resume</b>
+                      <small>
+                        {candidate.resumes[0]?.filename ?? 'Stored profile'}
+                      </small>
+                    </span>
+                  </button>
+                </td>
+              )}
+              {!showJobScore && (
+                <td>
+                  <b>{new Date(candidate.updatedAt).toLocaleDateString()}</b>
+                  <small className="table-subtext">{candidate.source}</small>
+                </td>
+              )}
               <td>
                 <button
                   aria-label={`Change status for ${candidate.name}`}
@@ -919,7 +983,9 @@ function getStrongestSkills(candidate: Candidate) {
       const normalized = skill.trim().toLowerCase();
       if (!normalized || seen.has(normalized)) return false;
       seen.add(normalized);
-      return candidate.matched.includes(skill) || resumeEvidence.includes(normalized);
+      return (
+        candidate.matched.includes(skill) || resumeEvidence.includes(normalized)
+      );
     })
     .slice(0, 4);
 }
@@ -972,13 +1038,22 @@ function Jobs({
             >
               {job.status}
             </span>
-            <button className="job-title-link" onClick={() => onReviewRanking(job.id, false)}>
+            <button
+              className="job-title-link"
+              onClick={() => onReviewRanking(job.id, false)}
+            >
               <h2>{job.title}</h2>
             </button>
             <p>
               {job.client || 'Internal'} · {job.location || 'Location not set'}
             </p>
-            <small className="matching-state">{job.matchingStatus === 'matching' ? 'Matching candidates…' : job.matchingStatus === 'completed_with_errors' ? 'Matched with partial failures' : 'Talent Pool matching completed'}</small>
+            <small className="matching-state">
+              {job.matchingStatus === 'matching'
+                ? 'Matching candidates…'
+                : job.matchingStatus === 'completed_with_errors'
+                  ? 'Matched with partial failures'
+                  : 'Talent Pool matching completed'}
+            </small>
             <div className="job-stats">
               <span>
                 <b>{job.applicants}</b> candidates scored
@@ -996,9 +1071,7 @@ function Jobs({
               <small>
                 Updated {new Date(job.updatedAt).toLocaleDateString()}
               </small>
-              <button
-                onClick={() => onReviewRanking(job.id, false)}
-              >
+              <button onClick={() => onReviewRanking(job.id, false)}>
                 {job.applicants ? 'Review JD ranking' : 'Scan talent pool'}
               </button>
             </div>
@@ -1401,6 +1474,12 @@ function TalentPool({
   const [searching, setSearching] = useState(false);
   const [rerunning, setRerunning] = useState(false);
   const [minScore, setMinScore] = useState(initialMinScore);
+  const [role, setRole] = useState('');
+  const [family, setFamily] = useState('');
+  const [location, setLocation] = useState('');
+  const [status, setStatus] = useState('');
+  const [minimumExperience, setMinimumExperience] = useState(0);
+  const [architectureLevel, setArchitectureLevel] = useState(-1);
   const [sort, setSort] = useState<'score' | 'experience' | 'date' | 'name'>(
     activeJob ? 'score' : 'experience',
   );
@@ -1412,6 +1491,13 @@ function TalentPool({
     const matches = candidates.filter(
       (candidate) =>
         candidate.score >= minScore &&
+        (!role || candidate.primaryRole === role) &&
+        (!family || candidate.primaryDomain === family) &&
+        (!location || candidate.location === location) &&
+        (!status || candidate.status === status) &&
+        candidate.experience >= minimumExperience &&
+        (architectureLevel < 0 ||
+          candidate.architectureOwnershipLevel === architectureLevel) &&
         (!terms.length ||
           terms.every((term) =>
             JSON.stringify(candidate).toLowerCase().includes(term),
@@ -1426,7 +1512,45 @@ function TalentPool({
             ? a.name.localeCompare(b.name)
             : (b.applications[0]?.date ?? 0) - (a.applications[0]?.date ?? 0),
     );
-  }, [query, candidates, minScore, sort]);
+  }, [
+    query,
+    candidates,
+    minScore,
+    role,
+    family,
+    location,
+    status,
+    minimumExperience,
+    architectureLevel,
+    sort,
+  ]);
+  const filterOptions = useMemo(
+    () => ({
+      roles: [
+        ...new Set(
+          candidates.map((candidate) => candidate.primaryRole).filter(Boolean),
+        ),
+      ].sort(),
+      families: [
+        ...new Set(
+          candidates
+            .map((candidate) => candidate.primaryDomain)
+            .filter(Boolean),
+        ),
+      ].sort(),
+      locations: [
+        ...new Set(
+          candidates.map((candidate) => candidate.location).filter(Boolean),
+        ),
+      ].sort(),
+      statuses: [
+        ...new Set(
+          candidates.map((candidate) => candidate.status).filter(Boolean),
+        ),
+      ].sort(),
+    }),
+    [candidates],
+  );
   function search() {
     setSearching(true);
     setTimeout(() => setSearching(false), 650);
@@ -1434,7 +1558,9 @@ function TalentPool({
   return (
     <div className="content">
       <PageHeading
-        eyebrow={activeJob ? 'Job-specific AI ranking' : 'Reusable candidate database'}
+        eyebrow={
+          activeJob ? 'Job-specific AI ranking' : 'Reusable candidate database'
+        }
         title={
           activeJob
             ? `${initialMinScore >= 80 ? 'Strong matches' : 'AI ranking'} for ${activeJob.title}`
@@ -1445,29 +1571,56 @@ function TalentPool({
             ? `${candidates.length} candidate${candidates.length === 1 ? '' : 's'} scored against the responsibilities, required skills, and experience defined for ${activeJob.client || 'this job'}.`
             : `${candidates.length} permanent candidate profile${candidates.length === 1 ? '' : 's'}, searchable across skills, evidence, roles and application history.`
         }
-        action={activeJob && onRerun ? (
-          <button
-            type="button"
-            className="primary-button"
-            disabled={rerunning}
-            onClick={async () => {
-              setRerunning(true);
-              await onRerun();
-              setRerunning(false);
-            }}
-          >
-            <RefreshCw size={16} /> {rerunning ? 'Matching…' : 'Re-run AI matching'}
-          </button>
-        ) : undefined}
+        action={
+          activeJob && onRerun ? (
+            <button
+              type="button"
+              className="primary-button"
+              disabled={rerunning}
+              onClick={async () => {
+                setRerunning(true);
+                await onRerun();
+                setRerunning(false);
+              }}
+            >
+              <RefreshCw size={16} />{' '}
+              {rerunning ? 'Matching…' : 'Re-run AI matching'}
+            </button>
+          ) : undefined
+        }
       />
       {activeJob && (
         <section className="job-intelligence-band">
-          <div><span>Job family</span><b>{activeJob.jobFamily || 'Analyzing'}</b></div>
-          <div><span>Primary role</span><b>{activeJob.primaryRole || activeJob.title}</b></div>
-          <div><span>Matching status</span><b>{activeJob.matchingStatus || 'Completed'}</b></div>
-          <div><span>Critical requirements</span><b>{activeJob.criticalRequirements?.join(' · ') || 'Being analyzed'}</b></div>
-          <div><span>Important requirements</span><b>{activeJob.importantRequirements?.join(' · ') || 'None specified'}</b></div>
-          <div><span>Optional requirements</span><b>{activeJob.optionalRequirements?.join(' · ') || 'None specified'}</b></div>
+          <div>
+            <span>Job family</span>
+            <b>{activeJob.jobFamily || 'Analyzing'}</b>
+          </div>
+          <div>
+            <span>Primary role</span>
+            <b>{activeJob.primaryRole || activeJob.title}</b>
+          </div>
+          <div>
+            <span>Matching status</span>
+            <b>{activeJob.matchingStatus || 'Completed'}</b>
+          </div>
+          <div>
+            <span>Critical requirements</span>
+            <b>
+              {activeJob.criticalRequirements?.join(' · ') || 'Being analyzed'}
+            </b>
+          </div>
+          <div>
+            <span>Important requirements</span>
+            <b>
+              {activeJob.importantRequirements?.join(' · ') || 'None specified'}
+            </b>
+          </div>
+          <div>
+            <span>Optional requirements</span>
+            <b>
+              {activeJob.optionalRequirements?.join(' · ') || 'None specified'}
+            </b>
+          </div>
         </section>
       )}
       <section className="talent-search">
@@ -1494,19 +1647,104 @@ function TalentPool({
         </label>
       </section>
       <div className="filter-row">
-        {activeJob && <label>
-          Minimum score
-          <select
-            value={minScore}
-            onChange={(event) => setMinScore(Number(event.target.value))}
-          >
-            <option value="0">All scores</option>
-            <option value="90">90+</option>
-            <option value="80">80+</option>
-            <option value="70">70+</option>
-            <option value="60">60+</option>
-          </select>
-        </label>}
+        {!activeJob && (
+          <>
+            <label>
+              Primary role
+              <select
+                value={role}
+                onChange={(event) => setRole(event.target.value)}
+              >
+                <option value="">All roles</option>
+                {filterOptions.roles.map((item) => (
+                  <option key={item}>{item}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Job family
+              <select
+                value={family}
+                onChange={(event) => setFamily(event.target.value)}
+              >
+                <option value="">All families</option>
+                {filterOptions.families.map((item) => (
+                  <option key={item}>{item}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Experience
+              <select
+                value={minimumExperience}
+                onChange={(event) =>
+                  setMinimumExperience(Number(event.target.value))
+                }
+              >
+                <option value="0">Any experience</option>
+                <option value="3">3+ years</option>
+                <option value="5">5+ years</option>
+                <option value="8">8+ years</option>
+                <option value="12">12+ years</option>
+              </select>
+            </label>
+            <label>
+              Location
+              <select
+                value={location}
+                onChange={(event) => setLocation(event.target.value)}
+              >
+                <option value="">All locations</option>
+                {filterOptions.locations.map((item) => (
+                  <option key={item}>{item}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Architecture
+              <select
+                value={architectureLevel}
+                onChange={(event) =>
+                  setArchitectureLevel(Number(event.target.value))
+                }
+              >
+                <option value="-1">All levels</option>
+                {[0, 1, 2, 3, 4, 5].map((item) => (
+                  <option value={item} key={item}>
+                    Level {item}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Status
+              <select
+                value={status}
+                onChange={(event) => setStatus(event.target.value)}
+              >
+                <option value="">All statuses</option>
+                {filterOptions.statuses.map((item) => (
+                  <option key={item}>{item}</option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+        {activeJob && (
+          <label>
+            Minimum score
+            <select
+              value={minScore}
+              onChange={(event) => setMinScore(Number(event.target.value))}
+            >
+              <option value="0">All scores</option>
+              <option value="90">90+</option>
+              <option value="80">80+</option>
+              <option value="70">70+</option>
+              <option value="60">60+</option>
+            </select>
+          </label>
+        )}
         <label>
           Sort by
           <select
@@ -1525,6 +1763,12 @@ function TalentPool({
             setQuery('');
             setMinScore(0);
             setSort(activeJob ? 'score' : 'experience');
+            setRole('');
+            setFamily('');
+            setLocation('');
+            setStatus('');
+            setMinimumExperience(0);
+            setArchitectureLevel(-1);
           }}
         >
           Clear filters
@@ -1552,7 +1796,27 @@ function TalentPool({
             {filtered.length} live result{filtered.length === 1 ? '' : 's'}
           </span>
         </div>
-        <CandidateTable items={filtered} onCandidate={onCandidate} showJobScore={Boolean(activeJob)} />
+        {filtered.length ? (
+          <CandidateTable
+            items={filtered}
+            onCandidate={onCandidate}
+            showJobScore={Boolean(activeJob)}
+          />
+        ) : (
+          <div className="empty-state">
+            <UserRoundSearch size={28} />
+            <h3>
+              {activeJob
+                ? 'No strong matching candidates found in Talent Pool.'
+                : 'No candidates match these filters.'}
+            </h3>
+            <p>
+              {activeJob
+                ? 'The ranking intentionally excludes weak career-domain and role-level matches.'
+                : 'Clear or adjust the filters to see more profiles.'}
+            </p>
+          </div>
+        )}
       </section>
     </div>
   );
@@ -1595,23 +1859,90 @@ function ProcessedResumes({
   }, []);
   return (
     <div className="content">
-      <PageHeading eyebrow="Resume operations" title="Processed resumes" copy="Actual resume processing records, classification results, and retained original files." />
+      <PageHeading
+        eyebrow="Resume operations"
+        title="Processed resumes"
+        copy="Actual resume processing records, classification results, and retained original files."
+      />
       <section className="ranking-panel talent-results">
-        <div className="panel-header"><div><h2>Resume processing history</h2><p>{loading ? 'Loading processing records…' : `${records.length} processing records`}</p></div></div>
+        <div className="panel-header">
+          <div>
+            <h2>Resume processing history</h2>
+            <p>
+              {loading
+                ? 'Loading processing records…'
+                : `${records.length} processing records`}
+            </p>
+          </div>
+        </div>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Candidate</th><th>Resume</th><th>Processed</th><th>Parse status</th><th>Classification</th><th>Actions</th></tr></thead>
+            <thead>
+              <tr>
+                <th>Candidate</th>
+                <th>Resume</th>
+                <th>Processed</th>
+                <th>Parse status</th>
+                <th>Classification</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
             <tbody>
               {records.map((record) => {
-                const candidate = candidates.find((item) => item.id === record.candidate_id);
+                const candidate = candidates.find(
+                  (item) => item.id === record.candidate_id,
+                );
                 return (
                   <tr key={record.id}>
-                    <td><b>{record.candidate_name ?? 'Candidate unavailable'}</b></td>
+                    <td>
+                      <b>{record.candidate_name ?? 'Candidate unavailable'}</b>
+                    </td>
                     <td>{record.filename ?? ''}</td>
-                    <td>{new Date(Number(record.updated_at ?? record.created_at ?? 0)).toLocaleString()}</td>
-                    <td><span className={record.status === 'processed' ? 'status-pill' : 'status-pill draft'}>{record.stage ?? record.status}</span>{record.error_message ? <small className="table-subtext">{record.error_message}</small> : null}</td>
-                    <td><b>{record.primary_role ?? 'Not classified'}</b><small className="table-subtext">{record.primary_domain ?? ''}</small></td>
-                    <td><div className="row-actions">{candidate && <button onClick={() => onCandidate(candidate)}>View candidate</button>}{record.resume_id ? <a href={`/api/resumes?id=${encodeURIComponent(record.resume_id)}`} target="_blank" rel="noreferrer">View resume</a> : null}</div></td>
+                    <td>
+                      {new Date(
+                        Number(record.updated_at ?? record.created_at ?? 0),
+                      ).toLocaleString()}
+                    </td>
+                    <td>
+                      <span
+                        className={
+                          record.status === 'processed'
+                            ? 'status-pill'
+                            : 'status-pill draft'
+                        }
+                      >
+                        {record.stage ?? record.status}
+                      </span>
+                      {record.error_message ? (
+                        <small className="table-subtext">
+                          {record.error_message}
+                        </small>
+                      ) : null}
+                    </td>
+                    <td>
+                      <b>{record.primary_role ?? 'Not classified'}</b>
+                      <small className="table-subtext">
+                        {record.primary_domain ?? ''}
+                      </small>
+                    </td>
+                    <td>
+                      <div className="row-actions">
+                        {candidate && (
+                          <button onClick={() => onCandidate(candidate)}>
+                            View candidate
+                          </button>
+                        )}
+                        {record.resume_id ? (
+                          <a
+                            href={`/api/resumes?id=${encodeURIComponent(record.resume_id)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            View resume
+                          </a>
+                        ) : null}
+                      </div>
+                    </td>
                   </tr>
                 );
               })}
@@ -1632,12 +1963,63 @@ function StrongMatchesView({
 }) {
   return (
     <div className="content">
-      <PageHeading eyebrow="Job-specific recommendations" title="Strong candidate matches" copy="Each candidate is shown with the exact job and evidence-based score that made the match strong." />
+      <PageHeading
+        eyebrow="Job-specific recommendations"
+        title="Strong candidate matches"
+        copy="Each candidate is shown with the exact job and evidence-based score that made the match strong."
+      />
       <section className="ranking-panel talent-results">
-        <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Primary role</th><th>Matched job</th><th>AI match</th><th>Action</th></tr></thead><tbody>
-          {matches.map((match) => <tr key={`${match.candidateId}-${match.jobId}`}><td><b>{match.candidateName}</b><small className="table-subtext">{match.currentTitle}</small></td><td>{match.primaryRole}</td><td><b>{match.jobTitle}</b></td><td><span className="score excellent-score">{match.score}</span> {match.matchLevel}</td><td><button className="secondary-button" onClick={() => onOpen(match.jobId)}>View match</button></td></tr>)}
-        </tbody></table></div>
-        {!matches.length && <div className="empty-state"><UserRoundSearch size={24}/><h3>No strong matches yet</h3><p>Create a job or re-run matching to evaluate the latest Talent Pool.</p></div>}
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Candidate</th>
+                <th>Primary role</th>
+                <th>Matched job</th>
+                <th>AI match</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {matches.map((match) => (
+                <tr key={`${match.candidateId}-${match.jobId}`}>
+                  <td>
+                    <b>{match.candidateName}</b>
+                    <small className="table-subtext">
+                      {match.currentTitle}
+                    </small>
+                  </td>
+                  <td>{match.primaryRole}</td>
+                  <td>
+                    <b>{match.jobTitle}</b>
+                  </td>
+                  <td>
+                    <span className="score excellent-score">{match.score}</span>{' '}
+                    {match.matchLevel}
+                  </td>
+                  <td>
+                    <button
+                      className="secondary-button"
+                      onClick={() => onOpen(match.jobId)}
+                    >
+                      View match
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!matches.length && (
+          <div className="empty-state">
+            <UserRoundSearch size={24} />
+            <h3>No strong matches yet</h3>
+            <p>
+              Create a job or re-run matching to evaluate the latest Talent
+              Pool.
+            </p>
+          </div>
+        )}
       </section>
     </div>
   );
@@ -2050,14 +2432,33 @@ function CandidateDetail({
   initialTab,
   onClose,
   setNotice,
+  canReanalyze,
+  onReanalyzed,
 }: {
   candidate: Candidate;
   initialTab: CandidateDetailTab;
   onClose: () => void;
   setNotice: (notice: string) => void;
+  canReanalyze: boolean;
+  onReanalyzed: () => Promise<void>;
 }) {
   const [tab, setTab] = useState<CandidateDetailTab>(initialTab);
   const [note, setNote] = useState('');
+  const [reanalyzing, setReanalyzing] = useState(false);
+  async function reanalyze() {
+    setReanalyzing(true);
+    const response = await fetch('/api/candidates', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candidateId: candidate.id, action: 'reanalyze' }),
+    });
+    const payload = (await response.json()) as { error?: string };
+    setReanalyzing(false);
+    if (!response.ok)
+      return setNotice(payload.error ?? 'Candidate re-analysis failed.');
+    setNotice('Candidate profile and all active-job scores were re-analyzed.');
+    await onReanalyzed();
+  }
   async function saveNote() {
     if (!note.trim()) return;
     try {
@@ -2104,6 +2505,17 @@ function CandidateDetail({
               {candidate.phone}
             </span>
           </div>
+          {canReanalyze && (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={reanalyzing}
+              onClick={reanalyze}
+            >
+              <RefreshCw size={15} />
+              {reanalyzing ? 'Re-analyzing…' : 'Re-analyze candidate'}
+            </button>
+          )}
           <button
             className="close-button"
             aria-label="Close candidate"
@@ -2123,18 +2535,18 @@ function CandidateDetail({
               'notes',
             ] as const
           ).map((item) => (
-              <button
-                className={tab === item ? 'active' : ''}
-                onClick={() => setTab(item)}
-                key={item}
-              >
-                {item === 'analysis'
-                  ? 'AI analysis'
-                  : item === 'red-flags'
-                    ? 'Resume red flags'
+            <button
+              className={tab === item ? 'active' : ''}
+              onClick={() => setTab(item)}
+              key={item}
+            >
+              {item === 'analysis'
+                ? 'AI analysis'
+                : item === 'red-flags'
+                  ? 'Resume red flags'
                   : item[0].toUpperCase() + item.slice(1)}
-              </button>
-            ))}
+            </button>
+          ))}
         </nav>
         <div className="candidate-body">
           {tab === 'analysis' && (
@@ -2143,34 +2555,69 @@ function CandidateDetail({
                 <ResumeContent candidate={candidate} />
               </div>
               <div className="analysis-pane">
-                {candidate.scoreBreakdown ? <div className="overall-score">
-                  <div>
-                    <p>Overall AI match</p>
-                    <strong>
-                      {candidate.score}
-                      <small>/100</small>
-                    </strong>
-                    <span>
-                      {candidate.score >= 90
-                        ? 'Strong fit'
-                        : candidate.score >= 80
-                          ? 'Good fit'
-                          : candidate.score >= 70
-                            ? 'Possible fit'
-                            : 'Recruiter review'}
-                    </span>
+                {candidate.scoreBreakdown ? (
+                  <div className="overall-score">
+                    <div>
+                      <p>Overall AI match</p>
+                      <strong>
+                        {candidate.score}
+                        <small>/100</small>
+                      </strong>
+                      <span>
+                        {candidate.score >= 90
+                          ? 'Strong fit'
+                          : candidate.score >= 80
+                            ? 'Good fit'
+                            : candidate.score >= 70
+                              ? 'Possible fit'
+                              : 'Recruiter review'}
+                      </span>
+                    </div>
+                    <p>
+                      <ShieldCheck size={15} /> Decision support only. Review
+                      resume evidence before acting.
+                    </p>
                   </div>
-                  <p>
-                    <ShieldCheck size={15} /> Decision support only. Review
-                    resume evidence before acting.
-                  </p>
-                </div> : <div className="analysis-section"><h3>No Talent Pool score</h3><p className="recommendation-copy">Scores appear only after you open a specific Job ranking. The Talent Pool keeps this profile neutral and reusable.</p></div>}
-                {candidate.scoreBreakdown && <ScoreBreakdown candidate={candidate} />}
+                ) : (
+                  <div className="analysis-section">
+                    <h3>No Talent Pool score</h3>
+                    <p className="recommendation-copy">
+                      Scores appear only after you open a specific Job ranking.
+                      The Talent Pool keeps this profile neutral and reusable.
+                    </p>
+                  </div>
+                )}
+                {candidate.scoreBreakdown && (
+                  <ScoreBreakdown candidate={candidate} />
+                )}
                 <div className="analysis-section">
                   <h3>Primary-role alignment</h3>
                   <p className="recommendation-copy">
                     {candidate.roleAlignment.reason}
                   </p>
+                </div>
+                <div className="analysis-section">
+                  <h3>Career classification</h3>
+                  <p className="recommendation-copy">
+                    <b>{candidate.primaryRole}</b> ·{' '}
+                    {candidate.primaryRoleConfidence}% confidence · architecture
+                    ownership {candidate.architectureOwnershipLevel}/5
+                  </p>
+                  <div className="role-tags">
+                    <span>
+                      Developer strength {candidate.developerStrength}%
+                    </span>
+                    <span>
+                      Architect strength {candidate.architectStrength}%
+                    </span>
+                    <span>{candidate.seniority}</span>
+                    <span>{candidate.leadershipLevel}</span>
+                  </div>
+                  <ul>
+                    {candidate.classificationReasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
                 </div>
                 <AnalysisList
                   title="Matched requirements"
@@ -2217,9 +2664,9 @@ function CandidateDetail({
               <p className="eyebrow">Structured recruiter screen</p>
               <h2>Questions and answer guides</h2>
               <p className="muted-copy">
-                Use these prompts to verify the resume’s strongest claims and
-                JD gaps. The answer guides describe evidence to listen for;
-                they are not answers supplied by the candidate.
+                Use these prompts to verify the resume’s strongest claims and JD
+                gaps. The answer guides describe evidence to listen for; they
+                are not answers supplied by the candidate.
               </p>
               <div className="screening-list">
                 {candidate.screeningQuestions.map((item, index) => (
@@ -2260,7 +2707,12 @@ function CandidateDetail({
                       </small>
                       <h3>{flag.label}</h3>
                       <p>{flag.detail}</p>
-                      {flag.verifyWith && <p><b>How to verify</b>{flag.verifyWith}</p>}
+                      {flag.verifyWith && (
+                        <p>
+                          <b>How to verify</b>
+                          {flag.verifyWith}
+                        </p>
+                      )}
                     </div>
                   </article>
                 ))}
@@ -2420,24 +2872,25 @@ function ResumeContent({ candidate }: { candidate: Candidate }) {
 
 function ScoreBreakdown({ candidate }: { candidate: Candidate }) {
   const breakdown = candidate.scoreBreakdown ?? {};
-  const rows = 'domain' in breakdown
-    ? [
-        ['Professional domain', breakdown.domain ?? 0, 20],
-        ['Critical requirements', breakdown.critical ?? 0, 25],
-        ['Relevant responsibilities', breakdown.responsibilities ?? 0, 20],
-        ['Architecture / seniority', breakdown.architecture ?? 0, 10],
-        ['Technical skills', breakdown.technical ?? 0, 10],
-        ['Relevant experience', breakdown.experience ?? 0, 5],
-        ['Industry / regulatory', breakdown.industryRegulatory ?? 0, 5],
-        ['Important requirements', breakdown.important ?? 0, 5],
-      ] as const
-    : [
-        ['Critical requirements', breakdown.mustHave ?? 0, 25],
-        ['Architecture / experience', breakdown.experience ?? 0, 15],
-        ['Relevant responsibilities', breakdown.projects ?? 0, 20],
-        ['Technical / important', breakdown.preferred ?? 0, 15],
-        ['Domain / evidence', breakdown.evidence ?? 0, 25],
-      ] as const;
+  const rows =
+    'domain' in breakdown
+      ? ([
+          ['Professional domain', breakdown.domain ?? 0, 20],
+          ['Role-level alignment', breakdown.roleAlignment ?? 0, 15],
+          ['Critical requirements', breakdown.critical ?? 0, 20],
+          ['Relevant responsibilities', breakdown.responsibilities ?? 0, 15],
+          ['Seniority', breakdown.seniority ?? 0, 5],
+          ['Architecture ownership', breakdown.architectureRole ?? 0, 10],
+          ['Technical skills', breakdown.technical ?? 0, 10],
+          ['Industry / regulatory', breakdown.industryRegulatory ?? 0, 5],
+        ] as const)
+      : ([
+          ['Critical requirements', breakdown.mustHave ?? 0, 25],
+          ['Architecture / experience', breakdown.experience ?? 0, 15],
+          ['Relevant responsibilities', breakdown.projects ?? 0, 20],
+          ['Technical / important', breakdown.preferred ?? 0, 15],
+          ['Domain / evidence', breakdown.evidence ?? 0, 25],
+        ] as const);
   return (
     <div className="analysis-section">
       <h3>Score breakdown</h3>
@@ -2457,9 +2910,20 @@ function ScoreBreakdown({ candidate }: { candidate: Candidate }) {
           <h4>Requirement evidence</h4>
           {candidate.requirementResults.map((result) => (
             <div key={`${result.importance}-${result.requirement}`}>
-              <span className={result.status === 'strong_match' ? 'evidence-found' : 'evidence-missing'}>{result.status === 'strong_match' ? 'Matched' : 'Not found'}</span>
+              <span
+                className={
+                  result.status === 'strong_match'
+                    ? 'evidence-found'
+                    : 'evidence-missing'
+                }
+              >
+                {result.status === 'strong_match' ? 'Matched' : 'Not found'}
+              </span>
               <b>{result.requirement}</b>
-              <small>{result.evidence || 'No supporting statement was found in the stored resume.'}</small>
+              <small>
+                {result.evidence ||
+                  'No supporting statement was found in the stored resume.'}
+              </small>
             </div>
           ))}
         </div>

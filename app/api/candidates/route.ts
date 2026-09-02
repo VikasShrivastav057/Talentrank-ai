@@ -1,9 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import {
-  analyzeResume,
-  scoreCandidateForJob,
-} from '@/lib/openai';
+import { analyzeResume, scoreCandidateForJob } from '@/lib/openai';
 import { buildCandidateInsights } from '@/lib/candidate-insights';
 import {
   CAREER_CLASSIFIER_VERSION,
@@ -19,6 +16,7 @@ import {
   type CandidateScore,
 } from '@/lib/recruiting';
 import { MATCHING_VERSION } from '@/lib/job-intelligence';
+import { matchCandidateAgainstActiveJobs } from '@/lib/matching-engine';
 
 export async function GET(request: Request) {
   const user = await getSessionUser(request);
@@ -52,8 +50,8 @@ export async function GET(request: Request) {
         candidates: [],
         metrics: { totalCandidates: 0, strongMatches: 0 },
       });
-    const [resumeBatches, scoreBatches, applicationBatches] =
-      await Promise.all([
+    const [resumeBatches, scoreBatches, applicationBatches] = await Promise.all(
+      [
         DB.batch(
           rows.results.map((row) =>
             DB.prepare(
@@ -79,7 +77,8 @@ export async function GET(request: Request) {
             ).bind(row.id),
           ),
         ),
-      ]);
+      ],
+    );
     const candidates = await mapWithConcurrency(
       rows.results,
       8,
@@ -88,9 +87,8 @@ export async function GET(request: Request) {
           Record<string, unknown>
         >;
         const latestResume = resumes.results[0];
-        let score = (scoreBatches[index] as D1Result<
-          Record<string, unknown>
-        >).results[0];
+        let score = (scoreBatches[index] as D1Result<Record<string, unknown>>)
+          .results[0];
         const repairedProfile = shouldRepairProfile(row, latestResume)
           ? await repairStoredProfile(DB, FILES, row, latestResume)
           : null;
@@ -130,7 +128,10 @@ export async function GET(request: Request) {
               generated,
               generated.domain_match_score ??
                 (selectedJobClassification
-                  ? domainCompatibility(classification, selectedJobClassification)
+                  ? domainCompatibility(
+                      classification,
+                      selectedJobClassification,
+                    )
                   : 0),
             );
             score = scoreRecord(generated);
@@ -232,14 +233,26 @@ export async function GET(request: Request) {
           relatedRoles: classification.relatedRoles,
           domainStrengths: classification.domainStrengths,
           architectureLevel: classification.architectureLevel,
+          architectureOwnershipLevel: classification.architectureOwnershipLevel,
+          primaryRoleConfidence: classification.primaryRoleConfidence,
+          developerStrength: classification.developerStrength,
+          architectStrength: classification.architectStrength,
+          seniority: classification.seniority,
+          leadershipLevel: classification.leadershipLevel,
+          roleType: classification.roleType,
+          classificationReasons: classification.classificationReasons,
           source: row.source,
-          bestFit: [classification.primaryRole, ...classification.relatedRoles].map(
-            (role, roleIndex) => ({
-              title: role,
-              confidence: Math.max(70, classification.domainStrengths[0]?.score - roleIndex * 6),
-              reason: `Supported by the candidate's ${classification.primaryDomain} career responsibilities.`,
-            }),
-          ),
+          bestFit: [
+            classification.primaryRole,
+            ...classification.relatedRoles,
+          ].map((role, roleIndex) => ({
+            title: role,
+            confidence: Math.max(
+              70,
+              classification.domainStrengths[0]?.score - roleIndex * 6,
+            ),
+            reason: `Supported by the candidate's ${classification.primaryDomain} career responsibilities.`,
+          })),
           roleAlignment: insights.alignment,
           screeningQuestions: insights.questions,
           redFlags: insights.redFlags,
@@ -284,19 +297,28 @@ async function persistClassification(
 ) {
   await DB.batch([
     DB.prepare(
-      'UPDATE candidates SET primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, classification_version = ?, classification_data_json = ?, updated_at = ? WHERE id = ?',
+      'UPDATE candidates SET primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, architecture_ownership_level = ?, primary_role_confidence = ?, developer_strength = ?, architect_strength = ?, seniority = ?, leadership_level = ?, classification_reason_json = ?, classification_version = ?, classification_data_json = ?, updated_at = ? WHERE id = ?',
     ).bind(
       classification.primaryRole,
       classification.primaryDomain,
       JSON.stringify(classification.relatedRoles),
       JSON.stringify(classification.domainStrengths),
       classification.architectureLevel,
+      classification.architectureOwnershipLevel,
+      classification.primaryRoleConfidence,
+      classification.developerStrength,
+      classification.architectStrength,
+      classification.seniority,
+      classification.leadershipLevel,
+      JSON.stringify(classification.classificationReasons),
       classification.version,
       JSON.stringify(classification),
       Date.now(),
       candidateId,
     ),
-    DB.prepare('DELETE FROM candidate_best_fit_titles WHERE candidate_id = ?').bind(candidateId),
+    DB.prepare(
+      'DELETE FROM candidate_best_fit_titles WHERE candidate_id = ?',
+    ).bind(candidateId),
   ]);
   for (const [index, role] of [
     classification.primaryRole,
@@ -309,11 +331,85 @@ async function persistClassification(
         createId('fit'),
         candidateId,
         role,
-        Math.max(70, (classification.domainStrengths[0]?.score ?? 80) - index * 6),
+        Math.max(
+          70,
+          (classification.domainStrengths[0]?.score ?? 80) - index * 6,
+        ),
         `Supported by the candidate's ${classification.primaryDomain} career responsibilities.`,
         Date.now(),
       )
       .run();
+}
+
+export async function PATCH(request: Request) {
+  const user = await getSessionUser(request);
+  if (!user)
+    return NextResponse.json(
+      { ok: false, error: 'Sign in required.' },
+      { status: 401 },
+    );
+  if (user.role !== 'admin')
+    return NextResponse.json(
+      { ok: false, error: 'Administrator access required.' },
+      { status: 403 },
+    );
+  try {
+    await ensureCoreTables();
+    const body = (await request.json()) as {
+      candidateId?: string;
+      action?: string;
+    };
+    if (!body.candidateId || body.action !== 'reanalyze')
+      return NextResponse.json(
+        { ok: false, error: 'Candidate and re-analysis action are required.' },
+        { status: 400 },
+      );
+    const { DB, FILES } = getBindings();
+    const row = await DB.prepare(
+      'SELECT * FROM candidates WHERE id = ? AND organization_id = ? LIMIT 1',
+    )
+      .bind(body.candidateId, user.organization_id)
+      .first<Record<string, unknown>>();
+    if (!row)
+      return NextResponse.json(
+        { ok: false, error: 'Candidate not found.' },
+        { status: 404 },
+      );
+    const resume = await DB.prepare(
+      'SELECT * FROM candidate_resumes WHERE candidate_id = ? AND is_current = 1 ORDER BY uploaded_at DESC LIMIT 1',
+    )
+      .bind(body.candidateId)
+      .first<Record<string, unknown>>();
+    if (!resume)
+      return NextResponse.json(
+        { ok: false, error: 'No stored resume is available for re-analysis.' },
+        { status: 409 },
+      );
+    const refreshed = await repairStoredProfile(DB, FILES, row, resume);
+    const profile = refreshed ?? profileFromRow(row, resume);
+    const classification = classifyCareer(
+      profile.resume_text ?? profile.summary,
+      profile.current_title,
+    );
+    await persistClassification(DB, body.candidateId, classification);
+    await matchCandidateAgainstActiveJobs(
+      DB,
+      user.organization_id,
+      body.candidateId,
+    );
+    return NextResponse.json({ ok: true, classification });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Candidate re-analysis failed.',
+      },
+      { status: 500 },
+    );
+  }
 }
 
 function shouldRepairProfile(
@@ -330,7 +426,9 @@ function shouldRepairProfile(
     (resumeText.length < 200 ||
       skills.length === 0 ||
       /^(professional|career) summary$/i.test(textValue(row.full_name)) ||
-      /(?:requirements|regulatory|summary|experience|skills)[.!]?$/i.test(textValue(row.full_name)) ||
+      /(?:requirements|regulatory|summary|experience|skills)[.!]?$/i.test(
+        textValue(row.full_name),
+      ) ||
       /^(analyst|engineer|tester)$/i.test(textValue(row.current_title)) ||
       textValue(row.current_title) === 'Candidate profile')
   );
@@ -348,10 +446,7 @@ async function mapWithConcurrency<T, R>(
       while (nextIndex < items.length) {
         const currentIndex = nextIndex;
         nextIndex += 1;
-        results[currentIndex] = await mapper(
-          items[currentIndex],
-          currentIndex,
-        );
+        results[currentIndex] = await mapper(items[currentIndex], currentIndex);
       }
     }),
   );
