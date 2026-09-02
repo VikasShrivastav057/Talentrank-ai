@@ -228,3 +228,89 @@ void test('discovers market-realistic roles beyond the controlled job families',
   for (const [title, resume, expected] of cases)
     assert.match(classifyCareer(resume, title).primaryRole, expected);
 });
+
+void test('broad acceptance matrix keeps professions and architecture scope distinct', () => {
+  const cases = [
+    [
+      'Salesforce Developer',
+      '5 years developed Apex classes, LWC, triggers, SOQL, Flows and REST integrations. Fixed defects and deployed features.',
+      /Salesforce Developer/,
+      false,
+    ],
+    [
+      'Senior Salesforce Developer',
+      '10 years developed Apex, LWC, Batch Apex, SOQL and Platform Events. Reviewed code and delivered features.',
+      /Senior Salesforce Developer/,
+      false,
+    ],
+    [
+      'Salesforce Technical Lead',
+      '11 years of Apex and LWC development. Led the development team, mentored developers, owned technical design and code reviews.',
+      /Salesforce Technical Lead/,
+      false,
+    ],
+    [
+      'Senior Java Developer',
+      '9 years developed Java and Spring Boot microservices, REST APIs and Kafka services. Designed modules and reviewed code.',
+      /Senior Java Developer/,
+      false,
+    ],
+    [
+      'Senior Backend Engineer',
+      '8 years developed backend microservices, server-side APIs, SQL schemas and production features using TypeScript.',
+      /Senior Backend (?:Developer|Engineer)/,
+      false,
+    ],
+    [
+      'Salesforce Architect',
+      'Owned enterprise multi-cloud Salesforce architecture. Defined target-state, reference, integration, data and security architecture. Established governance and led architecture reviews across multiple teams.',
+      /Salesforce Architect/,
+      true,
+    ],
+    [
+      'Principal Software Architect',
+      'Defined enterprise-wide target-state and reference architecture across multiple systems. Owned technology selection, NFRs, standards, governance and architecture roadmaps for multiple teams.',
+      /Software Architect/,
+      true,
+    ],
+    [
+      'QA Automation Engineer',
+      '6 years built Selenium, Playwright and Java test automation frameworks. Executed regression, API and integration testing and managed defects.',
+      /QA|Quality|Test/,
+      false,
+    ],
+    [
+      'Salesforce QA Engineer',
+      '5 years of Salesforce QA using Selenium, API testing, regression suites, test cases and defect management for Sales Cloud.',
+      /Salesforce QA Engineer/,
+      false,
+    ],
+    [
+      'Security Analyst',
+      '5 years monitored SIEM alerts, investigated incidents, analyzed threats and supported security operations response.',
+      /Security Analyst|SOC Analyst/,
+      false,
+    ],
+    [
+      'Azure Data Engineer',
+      '7 years built Azure Data Factory pipelines, Synapse models, data lakes, ETL workflows and production data platforms.',
+      /Azure Data Engineer/,
+      false,
+    ],
+  ] as const;
+  for (const [title, resume, expected, architect] of cases) {
+    const result = classifyCareer(resume, title);
+    assert.match(result.primaryRole, expected, title);
+    assert.equal(result.architectureOwnershipLevel >= 4, architect, title);
+  }
+});
+
+void test('unknown identity platform title remains dynamic and is not forced into architect', () => {
+  const result = classifyCareer(
+    '6 years implemented and configured PingFederate, PingAccess and PingOne authentication integrations, SSO and identity lifecycle services.',
+    'Ping Identity Engineer',
+  );
+  assert.equal(result.primaryRole, 'Ping Identity Engineer');
+  assert.equal(result.primaryDomainId, 'cybersecurity');
+  assert.ok(result.architectureOwnershipLevel < 4);
+});

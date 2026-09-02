@@ -1,4 +1,4 @@
-export const CAREER_CLASSIFIER_VERSION = 'career-authoritative-role-v7';
+export const CAREER_CLASSIFIER_VERSION = 'career-authoritative-role-v8';
 
 type DomainDefinition = {
   id: string;
@@ -19,9 +19,9 @@ const DOMAINS: DomainDefinition[] = [
     title:
       /\b(?:cyber|information|data|cloud|enterprise|solution)?\s*security\s+(?:architect|engineer|consultant|lead|analyst)|\biam\s+architect\b/i,
     responsibility:
-      /\b(?:architect(?:ed|ure)|designed|defined|established|governed|owned|led|implemented|reviewed)\b.{0,90}\b(?:security|iam|identity|rbac|access control|authorization|cyber|threat|risk|nist|hipaa|security governance|security controls|data protection|zero trust|compliance)\b|\b(?:security architecture|security design|identity governance|access-control framework|security strategy|threat model|regulatory compliance)\b/i,
+      /\b(?:architect(?:ed|ure)|designed|defined|established|governed|owned|led|implemented|configured|reviewed)\b.{0,90}\b(?:security|iam|identity|rbac|access control|authorization|cyber|threat|risk|nist|hipaa|security governance|security controls|data protection|zero trust|compliance|ping identity|pingfederate|pingaccess)\b|\b(?:security architecture|security design|identity governance|access-control framework|security strategy|threat model|regulatory compliance)\b/i,
     tools:
-      /\b(?:iam|rbac|nist|hipaa|soc 2|iso 27001|purview|entra|okta|cyberark|zero trust|cloud security|data security|security governance)\b/i,
+      /\b(?:iam|rbac|nist|hipaa|soc 2|iso 27001|purview|entra|okta|cyberark|ping identity|pingfederate|pingaccess|zero trust|cloud security|data security|security governance)\b/i,
     architecture:
       /\b(?:architected|security architecture|designed|defined|established|framework|standards|strategy|architecture review|governed)\b/i,
     adjacent: ['cloud_devops', 'enterprise_architecture'],
@@ -317,6 +317,7 @@ type SalesforceRoleAnalysis = {
 const SPECIALIZATION_SIGNALS: Array<[string, RegExp]> = [
   ['MuleSoft', /\b(?:mulesoft|anypoint|cloudhub)\b/i],
   ['SailPoint IAM', /\b(?:sailpoint|identityiq|identitynow)\b/i],
+  ['Ping Identity', /\b(?:ping identity|pingfederate|pingaccess|pingone)\b/i],
   ['ServiceNow', /\bservicenow\b/i],
   ['SAP SuccessFactors', /\b(?:successfactors|sap hcm)\b/i],
   ['SAP FICO', /\bsap\b.{0,30}\b(?:fico|fi\/co|finance and controlling)\b/i],
@@ -507,7 +508,11 @@ function analyzeSalesforceRole(
     role = senior
       ? 'Senior Salesforce Functional Consultant'
       : 'Salesforce Functional Consultant';
-  else if (strengths.technicalLead >= 60 && strengths.developer >= 35)
+  else if (
+    (strengths.technicalLead >= 60 && strengths.developer >= 35) ||
+    (/\b(?:salesforce )?technical lead\b/i.test(currentTitle) &&
+      developerEvidence.length > 0)
+  )
     role = 'Salesforce Technical Lead';
   else if (strengths.developer >= 25)
     role = senior ? 'Senior Salesforce Developer' : 'Salesforce Developer';
@@ -570,7 +575,7 @@ function marketRole(
       ' Architect',
     );
   if (specialization) {
-    if (/SailPoint IAM/.test(specialization))
+    if (/SailPoint IAM|Ping Identity/.test(specialization))
       return `${prefix}${specialization} Engineer`;
     if (
       /Azure DevOps/.test(specialization) &&
