@@ -113,6 +113,10 @@ export async function ensureCoreTables() {
     ['specialization_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['classification_version', 'TEXT'],
     ['classification_data_json', "TEXT NOT NULL DEFAULT '{}'"],
+    ['professional_function', 'TEXT'],
+    ['secondary_professional_functions_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['function_confidence', 'INTEGER NOT NULL DEFAULT 0'],
+    ['functional_experience_years', 'REAL NOT NULL DEFAULT 0'],
   ];
   const jobDefinitions = [
     ['job_family', 'TEXT'],
@@ -127,6 +131,8 @@ export async function ensureCoreTables() {
     ['matching_status', "TEXT NOT NULL DEFAULT 'pending'"],
     ['matching_error', 'TEXT'],
     ['last_matched_at', 'INTEGER'],
+    ['professional_function', 'TEXT'],
+    ['platform', 'TEXT'],
   ];
   const scoreDefinitions = [
     ['domain_match_score', 'INTEGER NOT NULL DEFAULT 0'],
@@ -136,6 +142,16 @@ export async function ensureCoreTables() {
     ['scoring_version', 'TEXT'],
     ['status', "TEXT NOT NULL DEFAULT 'pending'"],
     ['error_message', 'TEXT'],
+    ['professional_function_match', 'INTEGER NOT NULL DEFAULT 0'],
+    ['role_match', 'INTEGER NOT NULL DEFAULT 0'],
+    ['critical_requirement_match', 'INTEGER NOT NULL DEFAULT 0'],
+    ['responsibility_match', 'INTEGER NOT NULL DEFAULT 0'],
+    ['functional_experience_match', 'INTEGER NOT NULL DEFAULT 0'],
+    ['technical_match', 'INTEGER NOT NULL DEFAULT 0'],
+    ['platform_match', 'INTEGER NOT NULL DEFAULT 0'],
+    ['candidate_category', "TEXT NOT NULL DEFAULT 'NOT_RECOMMENDED'"],
+    ['explanation', 'TEXT'],
+    ['potential_gap', 'TEXT'],
   ];
   const processingDefinitions = [
     ['stage', "TEXT NOT NULL DEFAULT 'queued'"],

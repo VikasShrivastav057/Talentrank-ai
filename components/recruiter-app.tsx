@@ -1,6 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
@@ -142,6 +149,12 @@ type Candidate = {
   updatedAt: number;
   scoreBreakdown?: Record<string, number> | null;
   matchLevel?: string | null;
+  professionalFunction?: string;
+  professionalFunctionLabel?: string;
+  professionalFunctionMatch?: number | null;
+  candidateCategory?: string | null;
+  whyMatched?: string;
+  potentialGap?: string;
   requirementResults?: Array<{
     requirement: string;
     importance: string;
@@ -847,8 +860,11 @@ function CandidateTable({
             {showJobScore && <th>Rank</th>}
             <th>Candidate</th>
             <th>Primary role</th>
+            {showJobScore && <th>Professional function</th>}
             <th>Primary domain</th>
             {showJobScore && <th>JD match</th>}
+            {showJobScore && <th>Why matched</th>}
+            {showJobScore && <th>Potential gap</th>}
             <th>Experience</th>
             {!showJobScore && <th>Location</th>}
             <th>Related roles</th>
@@ -862,9 +878,30 @@ function CandidateTable({
           </tr>
         </thead>
         <tbody>
-          {items.map((candidate, index) => (
+          {items.map((candidate, index) => {
+            const previousCategory = items[index - 1]?.candidateCategory;
+            const showCategory =
+              showJobScore && candidate.candidateCategory !== previousCategory;
+            const categoryLabel =
+              candidate.candidateCategory === 'EXCELLENT'
+                ? 'Excellent Matches'
+                : candidate.candidateCategory === 'STRONG'
+                  ? 'Strong Matches'
+                  : candidate.candidateCategory === 'GOOD'
+                    ? 'Good Matches'
+                    : candidate.candidateCategory === 'POTENTIAL'
+                      ? 'Potential Matches'
+                      : candidate.candidateCategory === 'ADJACENT'
+                        ? 'Adjacent Profiles'
+                        : 'Not Recommended';
+            return (
+            <Fragment key={candidate.id}>
+            {showCategory && (
+              <tr className="match-category-row">
+                <td colSpan={15}>{categoryLabel}</td>
+              </tr>
+            )}
             <tr
-              key={candidate.id}
               aria-label={`Open ${candidate.name} candidate profile`}
               tabIndex={0}
               onClick={() => onCandidate(candidate)}
@@ -888,6 +925,14 @@ function CandidateTable({
               <td>
                 <b>{candidate.primaryRole}</b>
               </td>
+              {showJobScore && (
+                <td>
+                  <b>{candidate.professionalFunctionLabel ?? 'Other'}</b>
+                  <small className="table-subtext">
+                    {candidate.professionalFunctionMatch ?? 0}% compatible
+                  </small>
+                </td>
+              )}
               <td>
                 <span className="domain-label">{candidate.primaryDomain}</span>
               </td>
@@ -906,22 +951,20 @@ function CandidateTable({
                       {candidate.score || '—'}
                     </span>
                     <span>
-                      <b>
-                        {candidate.score >= 90
-                          ? 'Excellent match'
-                          : candidate.score >= 80
-                            ? 'Strong match'
-                            : candidate.score >= 70
-                              ? 'Good match'
-                              : candidate.score >= 60
-                                ? 'Potential match'
-                                : candidate.score
-                                  ? 'Weak match'
-                                  : 'Not scored'}
-                      </b>
+                      <b>{candidate.matchLevel ?? 'Not scored'}</b>
                       <small>Evidence based</small>
                     </span>
                   </div>
+                </td>
+              )}
+              {showJobScore && (
+                <td className="match-explanation">
+                  {candidate.whyMatched || 'Review the stored evidence.'}
+                </td>
+              )}
+              {showJobScore && (
+                <td className="match-gap">
+                  {candidate.potentialGap || 'No material gap recorded.'}
                 </td>
               )}
               <td>
@@ -1037,7 +1080,8 @@ function CandidateTable({
                 </button>
               </td>
             </tr>
-          ))}
+            </Fragment>
+          );})}
         </tbody>
       </table>
     </div>

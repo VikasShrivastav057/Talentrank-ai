@@ -62,6 +62,20 @@ function rowToProfile(row: CandidateRow): CandidateProfile {
       text(row.classification_data_json),
       undefined,
     ),
+    resume_parse: {
+      status: (text(row.completeness_status) || 'INCOMPLETE') as
+        | 'COMPLETE'
+        | 'LIKELY_COMPLETE'
+        | 'INCOMPLETE'
+        | 'FAILED',
+      score: number(row.completeness_score),
+      extractedCharacters: number(row.extracted_char_count),
+      pageCount: row.page_count === null ? null : number(row.page_count),
+      employmentSignals: 0,
+      sectionSignals: [],
+      concerns: [],
+      parserVersion: text(row.parser_version),
+    },
   };
 }
 
@@ -101,6 +115,27 @@ async function saveMatch(
       Date.now(),
     )
     .run();
+  await DB.prepare(
+    'UPDATE candidate_job_scores SET professional_function_match = ?, role_match = ?, critical_requirement_match = ?, responsibility_match = ?, functional_experience_match = ?, technical_match = ?, platform_match = ?, candidate_category = ?, explanation = ?, potential_gap = ?, status = ? WHERE candidate_id = ? AND job_id = ?',
+  )
+    .bind(
+      score.professional_function_match ?? 0,
+      score.role_match ?? 0,
+      score.critical_requirement_match ?? 0,
+      score.responsibility_match ?? 0,
+      score.functional_experience_match ?? 0,
+      score.technical_match ?? 0,
+      score.platform_match ?? 0,
+      score.candidate_category ?? 'NOT_RECOMMENDED',
+      score.explanation ?? null,
+      score.potential_gap ?? null,
+      score.candidate_category === 'PENDING_REPROCESSING'
+        ? 'pending_reprocessing'
+        : 'completed',
+      candidateId,
+      jobId,
+    )
+    .run();
 }
 
 async function analyzeAndPersistJob(DB: Database, job: JobRow) {
@@ -131,7 +166,7 @@ async function analyzeAndPersistJob(DB: Database, job: JobRow) {
   }
   const analysis = analyzeJobStructure(job.jd_text, job.title);
   await DB.prepare(
-    'UPDATE jobs SET structured_jd_json = ?, required_skills_json = ?, preferred_skills_json = ?, job_family = ?, primary_role = ?, role_type = ?, required_architecture_level = ?, job_description_hash = ?, critical_requirements_json = ?, important_requirements_json = ?, optional_requirements_json = ?, analysis_version = ?, matching_status = ?, matching_error = NULL, updated_at = ? WHERE id = ?',
+    'UPDATE jobs SET structured_jd_json = ?, required_skills_json = ?, preferred_skills_json = ?, job_family = ?, primary_role = ?, role_type = ?, required_architecture_level = ?, job_description_hash = ?, critical_requirements_json = ?, important_requirements_json = ?, optional_requirements_json = ?, analysis_version = ?, professional_function = ?, platform = ?, matching_status = ?, matching_error = NULL, updated_at = ? WHERE id = ?',
   )
     .bind(
       JSON.stringify(analysis),
@@ -146,6 +181,8 @@ async function analyzeAndPersistJob(DB: Database, job: JobRow) {
       JSON.stringify(analysis.important_requirements),
       JSON.stringify(analysis.optional_requirements),
       JOB_ANALYSIS_VERSION,
+      analysis.professional_function.primary,
+      analysis.platform,
       'matching',
       Date.now(),
       job.id,
@@ -167,7 +204,7 @@ export async function matchJobAgainstTalentPool(
   if (!job) throw new Error('Job not found.');
   const analysis = await analyzeAndPersistJob(DB, job);
   const rows = await DB.prepare(
-    'SELECT candidates.*, candidate_resumes.resume_text FROM candidates LEFT JOIN candidate_resumes ON candidate_resumes.candidate_id = candidates.id AND candidate_resumes.is_current = 1 WHERE candidates.organization_id = ?',
+    'SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version FROM candidates LEFT JOIN candidate_resumes ON candidate_resumes.candidate_id = candidates.id AND candidate_resumes.is_current = 1 WHERE candidates.organization_id = ?',
   )
     .bind(organizationId)
     .all<CandidateRow>();
@@ -210,7 +247,7 @@ export async function matchCandidateAgainstActiveJobs(
   candidateId: string,
 ) {
   const candidate = await DB.prepare(
-    'SELECT candidates.*, candidate_resumes.resume_text FROM candidates LEFT JOIN candidate_resumes ON candidate_resumes.candidate_id = candidates.id AND candidate_resumes.is_current = 1 WHERE candidates.id = ? AND candidates.organization_id = ? LIMIT 1',
+    'SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version FROM candidates LEFT JOIN candidate_resumes ON candidate_resumes.candidate_id = candidates.id AND candidate_resumes.is_current = 1 WHERE candidates.id = ? AND candidates.organization_id = ? LIMIT 1',
   )
     .bind(candidateId, organizationId)
     .first<CandidateRow>();

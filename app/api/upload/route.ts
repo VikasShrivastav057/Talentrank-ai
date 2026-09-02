@@ -252,6 +252,18 @@ export async function POST(request: Request) {
         .run();
     }
 
+    await DB.prepare(
+      'UPDATE candidates SET professional_function = ?, secondary_professional_functions_json = ?, function_confidence = ?, functional_experience_years = ? WHERE id = ?',
+    )
+      .bind(
+        classification.professionalFunction,
+        JSON.stringify(classification.secondaryProfessionalFunctions),
+        classification.professionalFunctionConfidence,
+        classification.functionalExperienceYears,
+        candidateId,
+      )
+      .run();
+
     const resumeId = createId('resume');
     await DB.prepare(
       'INSERT INTO candidate_resumes (id, candidate_id, original_filename, storage_path, content_type, resume_text, resume_hash, uploaded_at, is_current) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)',

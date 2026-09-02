@@ -246,3 +246,80 @@ void test('job responsibilities override an inflated architect title', () => {
   assert.equal(analysis.role_type, 'individual-contributor');
   assert.ok(analysis.required_architecture_level <= 2);
 });
+
+void test('Salesforce platform overlap cannot promote non-QA professions for a QA job', () => {
+  const job = analyzeJobStructure(
+    `${qaJd} Salesforce Sales Cloud and Service Cloud testing experience required.`,
+    'Salesforce QA Automation Lead',
+  );
+  const cases = [
+    profile(
+      'Senior Salesforce Developer',
+      '12 years developing Salesforce Apex, LWC, triggers, SOQL, integrations and Flows. Wrote Apex unit tests for classes developed and fixed defects during UAT.',
+      12,
+    ),
+    profile(
+      'Senior Salesforce CPQ Consultant',
+      '15 years configuring Salesforce CPQ, product rules, pricing rules, approvals, quote templates and business processes. Supported users during UAT.',
+      15,
+    ),
+    profile(
+      'Salesforce Business Analyst',
+      '10 years gathering Salesforce requirements, facilitating workshops, writing user stories and acceptance criteria, and mapping business processes.',
+      10,
+    ),
+    profile(
+      'Salesforce Solution Architect',
+      '14 years defining Salesforce solution architecture, integration patterns, data models, governance and platform roadmaps.',
+      14,
+    ),
+  ];
+  for (const candidate of cases) {
+    const score = scoreStructuredCandidate(candidate, job);
+    assert.ok(score.overall_score <= 49, `${candidate.current_title} received ${score.overall_score}`);
+    assert.ok(
+      ['ADJACENT', 'NOT_RECOMMENDED'].includes(score.candidate_category ?? ''),
+      `${candidate.current_title} was categorized ${score.candidate_category}`,
+    );
+  }
+});
+
+void test('substantial recent QA transition is eligible despite earlier development work', () => {
+  const candidate = profile(
+    'Salesforce QA Automation Engineer',
+    `2012-2018 Salesforce Developer. Developed Apex, LWC and integrations.
+2018-Present Salesforce QA Automation Engineer. Owned Salesforce test strategy, regression testing, test planning and defect management. Built Selenium and Playwright automation frameworks. Led API testing with Postman and release validation across Sales Cloud and Service Cloud.`,
+    14,
+  );
+  const score = scoreStructuredCandidate(
+    candidate,
+    analyzeJobStructure(
+      `${qaJd} Salesforce Sales Cloud testing required.`,
+      'Salesforce QA Automation Lead',
+    ),
+  );
+  assert.ok(score.professional_function_match! >= 90);
+  assert.ok(score.overall_score >= 80, `transition candidate received ${score.overall_score}`);
+  assert.ok(['EXCELLENT', 'STRONG'].includes(score.candidate_category ?? ''));
+});
+
+void test('incomplete resumes remain pending and never receive a confident score', () => {
+  const candidate = profile('Senior Salesforce QA Engineer', qaResume, 8);
+  candidate.resume_parse = {
+    status: 'INCOMPLETE',
+    score: 30,
+    extractedCharacters: 500,
+    pageCount: 3,
+    employmentSignals: 0,
+    sectionSignals: [],
+    concerns: ['Incomplete extraction'],
+    parserVersion: 'test',
+  };
+  const score = scoreStructuredCandidate(
+    candidate,
+    analyzeJobStructure(qaJd, 'QA Automation Lead'),
+  );
+  assert.equal(score.overall_score, 0);
+  assert.equal(score.candidate_category, 'PENDING_REPROCESSING');
+  assert.equal(score.match_level, 'Pending Reprocessing');
+});

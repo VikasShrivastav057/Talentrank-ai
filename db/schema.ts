@@ -75,6 +75,16 @@ export const candidates = sqliteTable(
     classificationDataJson: text('classification_data_json')
       .notNull()
       .default('{}'),
+    professionalFunction: text('professional_function'),
+    secondaryProfessionalFunctionsJson: text(
+      'secondary_professional_functions_json',
+    )
+      .notNull()
+      .default('[]'),
+    functionConfidence: integer('function_confidence').notNull().default(0),
+    functionalExperienceYears: real('functional_experience_years')
+      .notNull()
+      .default(0),
     status: text('status').notNull().default('New'),
     source: text('source').notNull().default('Manual upload'),
     createdAt: integer('created_at').notNull(),
@@ -189,6 +199,8 @@ export const jobs = sqliteTable(
     matchingStatus: text('matching_status').notNull().default('pending'),
     matchingError: text('matching_error'),
     lastMatchedAt: integer('last_matched_at'),
+    professionalFunction: text('professional_function'),
+    platform: text('platform'),
     status: text('status').notNull().default('Open'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
@@ -262,6 +274,24 @@ export const candidateJobScores = sqliteTable(
     scoringVersion: text('scoring_version'),
     status: text('status').notNull().default('pending'),
     errorMessage: text('error_message'),
+    professionalFunctionMatch: integer('professional_function_match')
+      .notNull()
+      .default(0),
+    roleMatch: integer('role_match').notNull().default(0),
+    criticalRequirementMatch: integer('critical_requirement_match')
+      .notNull()
+      .default(0),
+    responsibilityMatch: integer('responsibility_match').notNull().default(0),
+    functionalExperienceMatch: integer('functional_experience_match')
+      .notNull()
+      .default(0),
+    technicalMatch: integer('technical_match').notNull().default(0),
+    platformMatch: integer('platform_match').notNull().default(0),
+    candidateCategory: text('candidate_category')
+      .notNull()
+      .default('NOT_RECOMMENDED'),
+    explanation: text('explanation'),
+    potentialGap: text('potential_gap'),
     scoredAt: integer('scored_at').notNull(),
   },
   (table) => [

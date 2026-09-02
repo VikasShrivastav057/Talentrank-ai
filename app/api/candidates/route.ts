@@ -188,6 +188,15 @@ export async function GET(request: Request) {
               })
             : null,
           matchLevel: score?.match_level ?? null,
+          professionalFunction: classification.professionalFunction,
+          professionalFunctionLabel:
+            classification.professionalFunctionLabel,
+          professionalFunctionMatch: score
+            ? Number(score.professional_function_match ?? 0)
+            : null,
+          candidateCategory: score?.candidate_category ?? null,
+          whyMatched: textValue(score?.explanation),
+          potentialGap: textValue(score?.potential_gap),
           requirementResults: safeJson(score?.requirement_results_json, []),
           matched,
           missing,
@@ -269,9 +278,9 @@ export async function GET(request: Request) {
     const visibleCandidates = candidates.filter(
       (candidate) =>
         !/^Job Applicant Report\b/i.test(candidate.name) &&
-        (!selectedJob || candidate.roleAlignment.eligible) &&
-        (!selectedJob || Number(candidate.domainMatchScore ?? 0) >= 55) &&
-        (!selectedJob || candidate.score >= 60),
+        (!selectedJob ||
+          (candidate.candidateCategory !== 'PENDING_REPROCESSING' &&
+            candidate.candidateCategory !== 'NOT_RECOMMENDED')),
     );
     const strongMatches = visibleCandidates.filter(
       (candidate) => candidate.score >= 80,
@@ -354,9 +363,8 @@ async function listCandidates(
   if (jobId) {
     conditions.push(
       'scores.job_id = ?',
-      'scores.overall_score >= 60',
-      'scores.domain_match_score >= 55',
       "scores.status = 'completed'",
+      "scores.candidate_category <> 'PENDING_REPROCESSING'",
     );
     bindings.push(jobId);
   }
@@ -366,7 +374,7 @@ async function listCandidates(
   const where = conditions.join(' AND ');
   const [rows, count] = await Promise.all([
     DB.prepare(
-      `SELECT candidates.id, candidates.full_name, candidates.current_title, candidates.current_company, candidates.location, candidates.email, candidates.phone, candidates.total_experience, candidates.relevant_experience, candidates.skills_json, candidates.primary_role, candidates.primary_domain, candidates.related_roles_json, candidates.domain_strengths_json, candidates.architecture_level, candidates.architecture_ownership_level, candidates.primary_role_confidence, candidates.developer_strength, candidates.architect_strength, candidates.seniority, candidates.leadership_level, candidates.specialization_json, candidates.classification_reason_json, candidates.classification_data_json, candidates.status, candidates.source, candidates.updated_at, scores.overall_score, scores.domain_match_score, scores.match_level, scores.detailed_breakdown_json FROM candidates ${join} WHERE ${where} ORDER BY ${jobId ? 'scores.overall_score DESC,' : ''} candidates.updated_at DESC LIMIT ? OFFSET ?`,
+      `SELECT candidates.id, candidates.full_name, candidates.current_title, candidates.current_company, candidates.location, candidates.email, candidates.phone, candidates.total_experience, candidates.relevant_experience, candidates.skills_json, candidates.primary_role, candidates.primary_domain, candidates.related_roles_json, candidates.domain_strengths_json, candidates.architecture_level, candidates.architecture_ownership_level, candidates.primary_role_confidence, candidates.developer_strength, candidates.architect_strength, candidates.seniority, candidates.leadership_level, candidates.specialization_json, candidates.classification_reason_json, candidates.classification_data_json, candidates.professional_function, candidates.secondary_professional_functions_json, candidates.function_confidence, candidates.functional_experience_years, candidates.status, candidates.source, candidates.updated_at, scores.overall_score, scores.domain_match_score, scores.match_level, scores.detailed_breakdown_json, scores.professional_function_match, scores.candidate_category, scores.explanation, scores.potential_gap FROM candidates ${join} WHERE ${where} ORDER BY ${jobId ? "CASE scores.candidate_category WHEN 'EXCELLENT' THEN 1 WHEN 'STRONG' THEN 2 WHEN 'GOOD' THEN 3 WHEN 'POTENTIAL' THEN 4 WHEN 'ADJACENT' THEN 5 ELSE 6 END, scores.overall_score DESC," : ''} candidates.updated_at DESC LIMIT ? OFFSET ?`,
     )
       .bind(...bindings, limit, offset)
       .all<Record<string, unknown>>(),
@@ -410,6 +418,19 @@ async function listCandidates(
         ? safeJson(row.detailed_breakdown_json, null)
         : null,
       matchLevel: row.match_level ?? null,
+      professionalFunction:
+        row.professional_function ??
+        classificationData.professionalFunction ??
+        'OTHER',
+      professionalFunctionLabel:
+        classificationData.professionalFunctionLabel ??
+        textValue(row.professional_function, 'Other').replaceAll('_', ' '),
+      professionalFunctionMatch: jobId
+        ? Number(row.professional_function_match ?? 0)
+        : null,
+      candidateCategory: row.candidate_category ?? null,
+      whyMatched: textValue(row.explanation),
+      potentialGap: textValue(row.potential_gap),
       primaryRole: textValue(
         row.primary_role,
         textValue(row.current_title, 'Technology Professional'),
@@ -523,6 +544,15 @@ async function persistClassification(
     DB.prepare(
       'DELETE FROM candidate_best_fit_titles WHERE candidate_id = ?',
     ).bind(candidateId),
+    DB.prepare(
+      'UPDATE candidates SET professional_function = ?, secondary_professional_functions_json = ?, function_confidence = ?, functional_experience_years = ? WHERE id = ?',
+    ).bind(
+      classification.professionalFunction,
+      JSON.stringify(classification.secondaryProfessionalFunctions),
+      classification.professionalFunctionConfidence,
+      classification.functionalExperienceYears,
+      candidateId,
+    ),
   ]);
   for (const [index, role] of [
     classification.primaryRole,

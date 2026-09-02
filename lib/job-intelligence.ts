@@ -6,9 +6,15 @@ import {
   type CareerClassification,
 } from './career-classifier.ts';
 import type { CandidateProfile, CandidateScore } from './recruiting.ts';
+import {
+  analyzeProfessionalFunction,
+  detectPlatform,
+  professionalFunctionCompatibility,
+  type ProfessionalFunctionAnalysis,
+} from './professional-function.ts';
 
-export const MATCHING_VERSION = 'structured-evidence-v6';
-export const JOB_ANALYSIS_VERSION = 'structured-jd-v6';
+export const MATCHING_VERSION = 'function-gated-v7';
+export const JOB_ANALYSIS_VERSION = 'function-aware-jd-v7';
 
 type Importance = 'critical' | 'important' | 'optional';
 
@@ -363,6 +369,8 @@ export type StructuredJobAnalysis = {
   certifications: string[];
   important_keywords: string[];
   career_classification: CareerClassification;
+  professional_function: ProfessionalFunctionAnalysis;
+  platform: string;
 };
 
 function unique(values: string[]) {
@@ -532,6 +540,12 @@ export function analyzeJobStructure(
     ),
     important_keywords: unique(found.map(({ definition }) => definition.name)),
     career_classification: classification,
+    professional_function: analyzeProfessionalFunction(
+      jd,
+      title,
+      requiredExperience,
+    ),
+    platform: detectPlatform(`${title}\n${jd}`),
   };
 }
 
@@ -584,26 +598,44 @@ export function scoreStructuredCandidate(
   const candidateClassification =
     candidate.career_classification ??
     classifyCareer(resume, candidate.current_title);
-  const compatibility = domainCompatibility(
+  const domainCompatibilityScore = domainCompatibility(
     candidateClassification,
     job.career_classification,
   );
-  const critical = scoreRequirementSet(resume, job.critical_requirements, 20);
-  const responsibilities = scoreRequirementSet(
+  const candidateFunction = analyzeProfessionalFunction(
     resume,
-    unique(
-      job.critical_requirements.filter(
-        (requirement) => !job.technical_requirements.includes(requirement),
-      ),
-    ),
-    15,
+    candidate.current_title,
+    Number(candidate.total_experience || 0),
   );
-  const technical = scoreRequirementSet(resume, job.technical_requirements, 10);
+  const functionCompatibility = professionalFunctionCompatibility(
+    candidateFunction,
+    job.professional_function,
+  );
+  const resumeStatus = candidate.resume_parse?.status;
+  const isIncomplete =
+    resumeStatus === 'INCOMPLETE' ||
+    resumeStatus === 'FAILED' ||
+    /^Needs Reprocessing$/i.test(candidate.current_title);
+  const critical = scoreRequirementSet(resume, job.critical_requirements, 20);
+  const responsibilityRequirements = unique(
+    job.critical_requirements.filter(
+      (requirement) => !job.technical_requirements.includes(requirement),
+    ),
+  );
+  const responsibilities = responsibilityRequirements.length
+    ? scoreRequirementSet(resume, responsibilityRequirements, 15)
+    : {
+        score: Math.round((functionCompatibility / 100) * 15),
+        matched: [] as string[],
+        missing: [] as string[],
+        evidence: [] as string[],
+      };
+  const technical = scoreRequirementSet(resume, job.technical_requirements, 7);
   const important = scoreRequirementSet(resume, job.important_requirements, 0);
   const contextual = scoreRequirementSet(
     resume,
     unique([...job.industry_requirements, ...job.regulatory_requirements]),
-    5,
+    2,
   );
   const roleDifference = Math.abs(
     candidateClassification.architectureOwnershipLevel -
@@ -627,55 +659,58 @@ export function scoreStructuredCandidate(
     );
   const roleAlignmentScore = !specializationAligned
     ? 3
-    : candidateClassification.roleType === job.role_type
+    : functionCompatibility >= 90 && candidateClassification.roleType === job.role_type
       ? 15
-      : job.role_type === 'individual-contributor' &&
-          candidateClassification.roleType === 'architect'
-        ? 9
-        : roleDifference === 1
-          ? 8
-          : 3;
-  const architectureScore =
-    job.required_architecture_level >= 4
-      ? candidateClassification.architectureOwnershipLevel >= 4 &&
-        candidateClassification.architectStrength >= 75
+      : functionCompatibility >= 65 && roleDifference <= 1
         ? 10
-        : candidateClassification.architectureOwnershipLevel === 3
-          ? 4
-          : 0
-      : job.required_architecture_level === 3
-        ? candidateClassification.architectureOwnershipLevel >= 3
-          ? 10
-          : 4
-        : candidateClassification.architectureOwnershipLevel <= 3
-          ? 10
-          : 6;
-  const experience = Number(
-    candidate.relevant_experience || candidate.total_experience || 0,
+        : functionCompatibility >= 50
+          ? 7
+          : 2;
+  const functionalExperienceScore = job.required_experience
+    ? Math.round(
+        10 *
+          Math.min(
+            1,
+            candidateFunction.functionalExperienceYears /
+              Math.max(1, job.required_experience),
+          ),
+      )
+    : Math.min(10, Math.round(candidateFunction.functionalExperienceYears));
+  const seniorityScore = Number(candidate.total_experience || 0) > 0 ? 3 : 1;
+  const functionScore = Math.round((functionCompatibility / 100) * 25);
+  const candidatePlatform = detectPlatform(
+    `${candidate.current_title}\n${resume}`,
   );
-  const experienceScore = job.required_experience
-    ? Math.round(5 * Math.min(1, experience / job.required_experience))
-    : experience
-      ? 5
-      : 2;
-  const domainScore = Math.round((Math.min(100, compatibility) / 100) * 20);
+  const platformScore =
+    job.platform === 'General' || candidatePlatform === job.platform ? 3 : 0;
   let overall =
-    domainScore +
+    functionScore +
     roleAlignmentScore +
     critical.score +
     responsibilities.score +
-    architectureScore +
+    functionalExperienceScore +
     technical.score +
-    experienceScore +
+    seniorityScore +
+    platformScore +
     contextual.score;
+  const criticalCoverage = job.critical_requirements.length
+    ? Math.round(
+        (critical.matched.length / job.critical_requirements.length) * 100,
+      )
+    : 100;
+  if (isIncomplete) overall = 0;
+  else if (functionCompatibility < 30) overall = Math.min(35, overall);
+  else if (functionCompatibility < 50) overall = Math.min(49, overall);
+  else if (functionCompatibility < 65) overall = Math.min(64, overall);
   if (
     job.role_type === 'architect' &&
     candidateClassification.architectureOwnershipLevel < 4
   )
     overall = Math.min(69, overall);
   if (!specializationAligned) overall = Math.min(59, overall);
-  if (compatibility < 55) overall = Math.min(35, overall);
-  else if (compatibility < 70) overall = Math.min(69, overall);
+  if (criticalCoverage < 40) overall = Math.min(59, overall);
+  if (overall >= 98 && !(functionCompatibility >= 95 && criticalCoverage >= 95))
+    overall = 97;
   const matched = unique([
     ...critical.matched,
     ...technical.matched,
@@ -693,29 +728,50 @@ export function scoreStructuredCandidate(
     ...technical.evidence,
     ...contextual.evidence,
   ]).slice(0, 12);
+  const candidateCategory = isIncomplete
+    ? 'PENDING_REPROCESSING'
+    : functionCompatibility < 30
+      ? 'NOT_RECOMMENDED'
+      : functionCompatibility < 65
+        ? 'ADJACENT'
+        : overall >= 90
+          ? 'EXCELLENT'
+          : overall >= 80
+            ? 'STRONG'
+            : overall >= 70
+              ? 'GOOD'
+              : overall >= 60
+                ? 'POTENTIAL'
+                : 'NOT_RECOMMENDED';
   const matchLevel =
-    overall >= 90
-      ? 'Excellent Match'
-      : overall >= 80
-        ? 'Strong Match'
-        : overall >= 70
-          ? 'Good Match'
-          : overall >= 60
-            ? 'Potential Match'
-            : 'Weak Match';
+    candidateCategory === 'PENDING_REPROCESSING'
+      ? 'Pending Reprocessing'
+      : candidateCategory === 'ADJACENT'
+        ? 'Adjacent Profile'
+        : candidateCategory === 'NOT_RECOMMENDED'
+          ? 'Not Recommended'
+          : `${candidateCategory[0]}${candidateCategory.slice(1).toLowerCase()} Match`;
+  const whyMatched = `${candidateFunction.label} function is ${functionCompatibility}% compatible with this ${job.professional_function.label} role${platformScore ? `, with matching ${job.platform} platform experience` : ''}.`;
+  const potentialGap = isIncomplete
+    ? 'The stored resume is incomplete and must be reprocessed before a confident match can be produced.'
+    : functionCompatibility < 65
+      ? `Primary profession is ${candidateFunction.label}; the job requires ${job.professional_function.label}. Platform overlap cannot replace sustained functional experience.`
+      : critical.missing.length
+        ? `Missing or unclear critical evidence: ${critical.missing.slice(0, 3).join(', ')}.`
+        : 'No material functional gap found in the extracted resume evidence.';
   return {
     overall_score: overall,
-    must_have_score: critical.score,
-    experience_score: architectureScore + experienceScore,
-    project_score: responsibilities.score,
-    preferred_score: technical.score,
-    evidence_score: domainScore + contextual.score,
+    must_have_score: functionScore,
+    experience_score: functionalExperienceScore + seniorityScore,
+    project_score: roleAlignmentScore + responsibilities.score,
+    preferred_score: critical.score + technical.score,
+    evidence_score: platformScore + contextual.score,
     matched_skills: matched,
     missing_skills: missing,
     strengths: evidence.slice(0, 8),
     gaps: [
-      ...(compatibility < 70
-        ? [`Professional-domain compatibility is ${compatibility}%.`]
+      ...(functionCompatibility < 65
+        ? [`Professional-function compatibility is ${functionCompatibility}%.`]
         : []),
       ...critical.missing.map(
         (requirement) => `Critical requirement not evidenced: ${requirement}.`,
@@ -736,21 +792,33 @@ export function scoreStructuredCandidate(
         : []),
     ],
     resume_evidence: evidence,
-    recommendation:
-      compatibility < 55
-        ? 'Exclude from the recommended shortlist because the resume does not demonstrate a compatible professional career domain.'
-        : `${matchLevel}. Review the cited resume evidence and verify any missing critical requirements during screening.`,
+    recommendation: `${matchLevel}. ${potentialGap}`,
     model_used: MATCHING_VERSION,
-    domain_match_score: compatibility,
+    domain_match_score: domainCompatibilityScore,
     match_level: matchLevel,
+    professional_function_match: functionCompatibility,
+    role_match: roleAlignmentScore,
+    critical_requirement_match: criticalCoverage,
+    responsibility_match: Math.round((responsibilities.score / 15) * 100),
+    functional_experience_match: functionalExperienceScore * 10,
+    technical_match: job.technical_requirements.length
+      ? Math.round((technical.score / 7) * 100)
+      : 100,
+    platform_match: platformScore ? 100 : 0,
+    candidate_category: candidateCategory,
+    professional_function: candidateFunction.primary,
+    professional_function_label: candidateFunction.label,
+    explanation: whyMatched,
+    potential_gap: potentialGap,
     detailed_breakdown: {
-      domain: domainScore,
+      professionalFunction: functionScore,
       roleAlignment: roleAlignmentScore,
       critical: critical.score,
       responsibilities: responsibilities.score,
-      architectureRole: architectureScore,
+      functionalExperience: functionalExperienceScore,
       technical: technical.score,
-      seniority: experienceScore,
+      seniority: seniorityScore,
+      platform: platformScore,
       industryRegulatory: contextual.score,
     },
     requirement_results: [

@@ -1,4 +1,9 @@
-export const CAREER_CLASSIFIER_VERSION = 'career-authoritative-role-v8';
+import {
+  analyzeProfessionalFunction,
+  type ProfessionalFunction,
+} from './professional-function.ts';
+
+export const CAREER_CLASSIFIER_VERSION = 'career-authoritative-role-v9';
 
 type DomainDefinition = {
   id: string;
@@ -305,6 +310,11 @@ export type CareerClassification = {
   }>;
   industries: string[];
   regulatoryKnowledge: string[];
+  professionalFunction: ProfessionalFunction;
+  professionalFunctionLabel: string;
+  secondaryProfessionalFunctions: ProfessionalFunction[];
+  professionalFunctionConfidence: number;
+  functionalExperienceYears: number;
 };
 
 type SalesforceRoleAnalysis = {
@@ -1207,6 +1217,11 @@ export function classifyCareer(text: string, title = ''): CareerClassification {
   const skillContexts = extractSkillContexts(text);
   const employmentHistory = extractEmploymentHistory(text);
   const namedEvidence = extractNamedEvidence(text);
+  const professionalFunction = analyzeProfessionalFunction(
+    text,
+    title,
+    experience,
+  );
   const handsOnLevel =
     ownership.developerStrength >= 80
       ? 'expert'
@@ -1288,6 +1303,11 @@ export function classifyCareer(text: string, title = ''): CareerClassification {
     employmentHistory,
     industries: namedEvidence.industries,
     regulatoryKnowledge: namedEvidence.regulatoryKnowledge,
+    professionalFunction: professionalFunction.primary,
+    professionalFunctionLabel: professionalFunction.label,
+    secondaryProfessionalFunctions: professionalFunction.secondary,
+    professionalFunctionConfidence: professionalFunction.confidence,
+    functionalExperienceYears: professionalFunction.functionalExperienceYears,
   };
 }
 

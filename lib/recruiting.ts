@@ -43,14 +43,29 @@ export type CandidateScore = {
   model_used?: string;
   domain_match_score?: number;
   match_level?: string;
+  professional_function_match?: number;
+  role_match?: number;
+  critical_requirement_match?: number;
+  responsibility_match?: number;
+  functional_experience_match?: number;
+  technical_match?: number;
+  platform_match?: number;
+  candidate_category?: string;
+  professional_function?: string;
+  professional_function_label?: string;
+  explanation?: string;
+  potential_gap?: string;
   detailed_breakdown?: {
-    domain: number;
+    domain?: number;
+    professionalFunction?: number;
     roleAlignment: number;
     critical: number;
     responsibilities: number;
-    architectureRole: number;
+    architectureRole?: number;
+    functionalExperience?: number;
     technical: number;
     seniority: number;
+    platform?: number;
     industryRegulatory: number;
   };
   requirement_results?: Array<{
