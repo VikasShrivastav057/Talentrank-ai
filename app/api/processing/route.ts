@@ -12,7 +12,16 @@ export async function GET(request: Request) {
   await ensureCoreTables();
   const rows = await getBindings()
     .DB.prepare(
-      'SELECT id, job_id, filename, status, stage, progress, error_message, candidate_id, created_at, updated_at FROM resume_processing_jobs WHERE organization_id = ? ORDER BY created_at DESC LIMIT 100',
+      `SELECT processing.id, processing.job_id, processing.filename, processing.status,
+        processing.stage, processing.progress, processing.error_message,
+        processing.candidate_id, processing.created_at, processing.updated_at,
+        candidates.full_name AS candidate_name, candidates.primary_role,
+        candidates.primary_domain, resumes.id AS resume_id
+       FROM resume_processing_jobs processing
+       LEFT JOIN candidates ON candidates.id = processing.candidate_id
+       LEFT JOIN candidate_resumes resumes ON resumes.candidate_id = processing.candidate_id AND resumes.is_current = 1
+       WHERE processing.organization_id = ?
+       ORDER BY processing.created_at DESC LIMIT 100`,
     )
     .bind(user.organization_id)
     .all();

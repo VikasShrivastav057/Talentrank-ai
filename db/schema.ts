@@ -58,6 +58,9 @@ export const candidates = sqliteTable(
     domainStrengthsJson: text('domain_strengths_json').notNull().default('[]'),
     architectureLevel: text('architecture_level'),
     classificationVersion: text('classification_version'),
+    classificationDataJson: text('classification_data_json')
+      .notNull()
+      .default('{}'),
     status: text('status').notNull().default('New'),
     source: text('source').notNull().default('Manual upload'),
     createdAt: integer('created_at').notNull(),
@@ -129,6 +132,21 @@ export const jobs = sqliteTable(
     domainExperience: text('domain_experience'),
     notes: text('notes'),
     structuredJdJson: text('structured_jd_json').notNull().default('{}'),
+    jobFamily: text('job_family'),
+    primaryRole: text('primary_role'),
+    criticalRequirementsJson: text('critical_requirements_json')
+      .notNull()
+      .default('[]'),
+    importantRequirementsJson: text('important_requirements_json')
+      .notNull()
+      .default('[]'),
+    optionalRequirementsJson: text('optional_requirements_json')
+      .notNull()
+      .default('[]'),
+    analysisVersion: text('analysis_version'),
+    matchingStatus: text('matching_status').notNull().default('pending'),
+    matchingError: text('matching_error'),
+    lastMatchedAt: integer('last_matched_at'),
     status: text('status').notNull().default('Open'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
@@ -191,6 +209,16 @@ export const candidateJobScores = sqliteTable(
     recommendation: text('recommendation').notNull(),
     resumeEvidenceJson: text('resume_evidence_json').notNull(),
     modelUsed: text('model_used').notNull(),
+    detailedBreakdownJson: text('detailed_breakdown_json')
+      .notNull()
+      .default('{}'),
+    requirementResultsJson: text('requirement_results_json')
+      .notNull()
+      .default('[]'),
+    matchLevel: text('match_level').notNull().default('Weak Match'),
+    scoringVersion: text('scoring_version'),
+    status: text('status').notNull().default('pending'),
+    errorMessage: text('error_message'),
     scoredAt: integer('scored_at').notNull(),
   },
   (table) => [

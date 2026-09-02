@@ -8,6 +8,7 @@ import {
   classifyJob,
   domainCompatibility,
 } from '@/lib/career-classifier';
+import { matchCandidateAgainstActiveJobs } from '@/lib/matching-engine';
 
 const supported = new Set([
   'application/pdf',
@@ -314,6 +315,11 @@ export async function POST(request: Request) {
           Date.now(),
         )
         .run();
+    const activeJobMatching = await matchCandidateAgainstActiveJobs(
+      DB,
+      user.organization_id,
+      candidateId,
+    );
     await DB.prepare(
       'INSERT INTO audit_logs (id, organization_id, user_id, action, entity_type, entity_id, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     )
@@ -329,6 +335,7 @@ export async function POST(request: Request) {
           jobId: jobId || null,
           analysisMode: profile.analysis_mode,
           score: score?.overall_score ?? null,
+          activeJobsMatched: activeJobMatching.completed,
         }),
         Date.now(),
       )
@@ -359,6 +366,7 @@ export async function POST(request: Request) {
             ? recommendationLabel(score.overall_score)
             : 'Added to talent pool',
           analysisMode: profile.analysis_mode,
+          activeJobsMatched: activeJobMatching.completed,
           progress: 100,
           stage: 'Completed',
         },

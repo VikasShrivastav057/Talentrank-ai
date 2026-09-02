@@ -8,6 +8,10 @@ import {
 } from './recruiting';
 import { evaluateRoleAlignment } from './candidate-insights';
 import { classifyCareer, classifyJob, domainCompatibility } from './career-classifier';
+import {
+  analyzeJobStructure,
+  scoreStructuredCandidate,
+} from './job-intelligence';
 
 type JsonSchema = Record<string, unknown>;
 
@@ -24,6 +28,10 @@ const JOB_SKILL_CATALOG = [
   'Recruiting', 'Talent Acquisition', 'Human Resources', 'Payroll', 'Employee Relations',
   'Sales', 'Business Development', 'Customer Success', 'Marketing', 'SEO', 'Operations',
   'Supply Chain', 'Procurement', 'Logistics', 'Healthcare', 'Banking', 'Insurance',
+  'Security Architecture', 'Cybersecurity', 'Data Security', 'IAM', 'RBAC',
+  'Access Control', 'Identity Governance', 'Cloud Security', 'Zero Trust',
+  'Microsoft Purview', 'Microsoft Entra ID', 'DLP', 'NIST', 'ISO 27001',
+  'HIPAA', 'SOC 2', 'PCI DSS', 'Security Governance', 'Threat Modeling',
 ];
 
 async function structuredResponse(
@@ -57,7 +65,7 @@ async function structuredResponse(
   return JSON.parse(text) as Record<string, unknown>;
 }
 
-export async function analyzeJobDescription(jd: string) {
+export async function analyzeJobDescription(jd: string, suppliedTitle = '') {
   try {
     const result = await structuredResponse(
       'job_analysis',
@@ -96,40 +104,14 @@ export async function analyzeJobDescription(jd: string) {
         { role: 'user', content: jd },
       ],
     );
-    const classification = classifyJob(
+    const structured = analyzeJobStructure(
       jd,
-      typeof result.job_title === 'string' ? result.job_title : '',
+      suppliedTitle ||
+        (typeof result.job_title === 'string' ? result.job_title : ''),
     );
-    return { ...result, career_classification: classification };
+    return { ...result, ...structured };
   } catch {
-    const skills = JOB_SKILL_CATALOG.filter((skill) =>
-      jd.toLowerCase().includes(skill.toLowerCase()),
-    );
-    const title =
-      jd
-        .match(
-          /(?:seeking|hiring|role:?|position:?)[^\n.]{0,20}?([A-Z][A-Za-z ]{3,45}(?:Engineer|Analyst|Tester|Lead|Architect|Manager))/i,
-        )?.[1]
-        ?.trim() ?? 'New recruiting requirement';
-    const years = Number(jd.match(/(\d+)\+?\s*(?:years|yrs)/i)?.[1] ?? 0);
-    return {
-      job_title: title,
-      must_have_skills: skills,
-      preferred_skills: [],
-      required_experience: years,
-      relevant_tools: skills.filter((skill) =>
-        ['Selenium', 'Postman', 'JIRA', 'SQL'].includes(skill),
-      ),
-      domain_knowledge: [],
-      certifications: [],
-      responsibilities: jd
-        .split(/[.\n]/)
-        .map((item) => item.trim())
-        .filter((item) => item.length > 25)
-        .slice(0, 6),
-      important_keywords: skills,
-      career_classification: classifyJob(jd, title),
-    };
+    return analyzeJobStructure(jd, suppliedTitle);
   }
 }
 
@@ -178,20 +160,31 @@ function fallbackProfile(file: File, readable: string): CandidateProfile {
     .replace(/[_-]+/g, ' ')
     .replace(/\b(resume|cv)\b/gi, '')
     .trim();
+  const resumeLines = readable
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const headingName =
+    /^[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,4}$/.test(
+      resumeLines[0] ?? '',
+    ) &&
+    /\b(?:engineer|analyst|manager|tester|lead|architect|developer|consultant|specialist|administrator|director)\b/i.test(
+      resumeLines[1] ?? '',
+    )
+      ? resumeLines[0]
+      : '';
   const detectedName =
-    readable.match(
+    headingName ||
+    (readable.match(
       /^([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){1,3})(?=\s+Email:)/,
     )?.[1] ??
-    readable
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find(
+      resumeLines.find(
         (line) =>
           /^[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){1,4}$/.test(line) &&
-          !/engineer|analyst|manager|tester|lead|resume|curriculum|professional summary|career summary|qualifications|experience|skills/i.test(
+          !/engineer|analyst|manager|tester|lead|resume|curriculum|professional summary|career summary|qualifications|experience|skills|requirements|regulatory|security|architecture/i.test(
             line,
           ),
-      );
+      ));
   const skills = JOB_SKILL_CATALOG.filter((skill) =>
     readable.toLowerCase().includes(skill.toLowerCase()),
   );
@@ -364,6 +357,16 @@ export async function scoreCandidateForJob(
   candidate: unknown,
   jobDescription: string,
 ): Promise<CandidateScore> {
+  const structuredJob = analyzeJobStructure(jobDescription);
+  if (
+    jobDescription.trim() ||
+    structuredJob.critical_requirements.length ||
+    structuredJob.important_requirements.length
+  )
+    return scoreStructuredCandidate(
+      candidate as CandidateProfile,
+      structuredJob,
+    );
   try {
     const result = await structuredResponse(
       'candidate_job_score',

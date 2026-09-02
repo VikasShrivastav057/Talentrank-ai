@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import {
   analyzeResume,
-  calibrateCandidateScore,
   scoreCandidateForJob,
 } from '@/lib/openai';
 import { buildCandidateInsights } from '@/lib/candidate-insights';
@@ -19,6 +18,7 @@ import {
   type CandidateProfile,
   type CandidateScore,
 } from '@/lib/recruiting';
+import { MATCHING_VERSION } from '@/lib/job-intelligence';
 
 export async function GET(request: Request) {
   const user = await getSessionUser(request);
@@ -75,7 +75,7 @@ export async function GET(request: Request) {
         DB.batch(
           rows.results.map((row) =>
             DB.prepare(
-              'SELECT applications.application_date, applications.status, jobs.id AS job_id, jobs.title, candidate_job_scores.overall_score FROM applications JOIN jobs ON jobs.id = applications.job_id LEFT JOIN candidate_job_scores ON candidate_job_scores.candidate_id = applications.candidate_id AND candidate_job_scores.job_id = applications.job_id WHERE applications.candidate_id = ? ORDER BY applications.application_date DESC',
+              "SELECT applications.application_date, applications.status, jobs.id AS job_id, jobs.title, candidate_job_scores.overall_score FROM applications JOIN jobs ON jobs.id = applications.job_id LEFT JOIN candidate_job_scores ON candidate_job_scores.candidate_id = applications.candidate_id AND candidate_job_scores.job_id = applications.job_id WHERE applications.candidate_id = ? AND applications.source <> 'Talent pool scoring backfill' ORDER BY applications.application_date DESC",
             ).bind(row.id),
           ),
         ),
@@ -91,7 +91,7 @@ export async function GET(request: Request) {
         let score = (scoreBatches[index] as D1Result<
           Record<string, unknown>
         >).results[0];
-        const repairedProfile = shouldRepairProfile(row, latestResume, score)
+        const repairedProfile = shouldRepairProfile(row, latestResume)
           ? await repairStoredProfile(DB, FILES, row, latestResume)
           : null;
         const classification = classifyCareer(
@@ -114,39 +114,24 @@ export async function GET(request: Request) {
         const needsUpdatedScore =
           !score ||
           Boolean(repairedProfile) ||
-          !textValue(score.model_used).includes(
-            'career-domain-v2-jd-specific',
-          );
+          textValue(score.scoring_version) !== MATCHING_VERSION;
         if (needsUpdatedScore && selectedJob) {
           try {
             const scoringProfile =
               repairedProfile ?? profileFromRow(row, latestResume);
-            const generated =
-              score && !repairedProfile
-                ? calibrateCandidateScore(
-                    candidateScoreFromRecord(score),
-                    scoringProfile,
-                    selectedJob.jd_text,
-                  )
-                : await scoreCandidateForJob(
-                    scoringProfile,
-                    selectedJob.jd_text,
-                  );
-            if (
-              repairedProfile &&
-              !generated.model_used?.includes(
-                'career-domain-v2-jd-specific',
-              )
-            )
-              generated.model_used = `${generated.model_used ?? 'evidence-scorer'}:career-domain-v2-jd-specific`;
+            const generated = await scoreCandidateForJob(
+              scoringProfile,
+              selectedJob.jd_text,
+            );
             await saveGeneratedScore(
               DB,
               textValue(row.id),
               selectedJob.id,
               generated,
-              selectedJobClassification
-                ? domainCompatibility(classification, selectedJobClassification)
-                : 0,
+              generated.domain_match_score ??
+                (selectedJobClassification
+                  ? domainCompatibility(classification, selectedJobClassification)
+                  : 0),
             );
             score = scoreRecord(generated);
           } catch {
@@ -209,14 +194,16 @@ export async function GET(request: Request) {
             ? domainCompatibility(classification, selectedJobClassification)
             : null,
           scoreBreakdown: score
-            ? {
+            ? safeJson(score.detailed_breakdown_json, {
                 mustHave: Number(score.must_have_score),
                 experience: Number(score.experience_score),
                 projects: Number(score.project_score),
                 preferred: Number(score.preferred_score),
                 evidence: Number(score.evidence_score),
-              }
+              })
             : null,
+          matchLevel: score?.match_level ?? null,
+          requirementResults: safeJson(score?.requirement_results_json, []),
           matched,
           missing,
           strengths,
@@ -264,7 +251,8 @@ export async function GET(request: Request) {
       (candidate) =>
         !/^Job Applicant Report\b/i.test(candidate.name) &&
         (!selectedJob || candidate.roleAlignment.eligible) &&
-        (!selectedJob || Number(candidate.domainMatchScore ?? 0) >= 55),
+        (!selectedJob || Number(candidate.domainMatchScore ?? 0) >= 55) &&
+        (!selectedJob || candidate.score >= 60),
     );
     const strongMatches = visibleCandidates.filter(
       (candidate) => candidate.score >= 80,
@@ -296,7 +284,7 @@ async function persistClassification(
 ) {
   await DB.batch([
     DB.prepare(
-      'UPDATE candidates SET primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, classification_version = ?, updated_at = ? WHERE id = ?',
+      'UPDATE candidates SET primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, classification_version = ?, classification_data_json = ?, updated_at = ? WHERE id = ?',
     ).bind(
       classification.primaryRole,
       classification.primaryDomain,
@@ -304,6 +292,7 @@ async function persistClassification(
       JSON.stringify(classification.domainStrengths),
       classification.architectureLevel,
       classification.version,
+      JSON.stringify(classification),
       Date.now(),
       candidateId,
     ),
@@ -330,7 +319,6 @@ async function persistClassification(
 function shouldRepairProfile(
   row: Record<string, unknown>,
   resume?: Record<string, unknown>,
-  score?: Record<string, unknown> | null,
 ) {
   const resumeText = textValue(resume?.resume_text).trim();
   const skills = safeJson<string[]>(row.skills_json, []);
@@ -339,10 +327,10 @@ function shouldRepairProfile(
     /pdf|wordprocessingml|docx/i.test(
       `${textValue(resume?.content_type)} ${textValue(resume?.original_filename)}`,
     ) &&
-    (!/pdf-text-v[2345]/.test(textValue(score?.model_used)) ||
-      resumeText.length < 200 ||
+    (resumeText.length < 200 ||
       skills.length === 0 ||
       /^(professional|career) summary$/i.test(textValue(row.full_name)) ||
+      /(?:requirements|regulatory|summary|experience|skills)[.!]?$/i.test(textValue(row.full_name)) ||
       /^(analyst|engineer|tester)$/i.test(textValue(row.current_title)) ||
       textValue(row.current_title) === 'Candidate profile')
   );
@@ -507,32 +495,14 @@ function textValue(value: unknown, fallback = '') {
 
 function recommendationForScore(score: number) {
   if (score >= 90)
-    return 'Strong fit based on the demonstrated resume evidence. Prioritize recruiter review and confirm the highlighted requirements in the original resume.';
+    return 'Excellent match based on the demonstrated resume evidence. Prioritize recruiter review and confirm the highlighted requirements in the original resume.';
   if (score >= 80)
-    return 'Good fit based on the demonstrated resume evidence. Review the remaining gaps against the original resume and interview requirements.';
+    return 'Strong match based on the demonstrated resume evidence. Review the remaining gaps against the original resume and interview requirements.';
   if (score >= 70)
-    return 'Possible fit with relevant evidence. Confirm the missing or unclear requirements before advancing.';
+    return 'Good match with relevant evidence. Confirm the missing or unclear requirements before advancing.';
+  if (score >= 60)
+    return 'Potential match. Confirm the missing or unclear requirements before advancing.';
   return 'Recruiter review required. Confirm the highlighted evidence in the original resume before deciding next steps.';
-}
-
-function candidateScoreFromRecord(
-  score: Record<string, unknown>,
-): CandidateScore {
-  return {
-    overall_score: Number(score.overall_score ?? 0),
-    must_have_score: Number(score.must_have_score ?? 0),
-    experience_score: Number(score.experience_score ?? 0),
-    project_score: Number(score.project_score ?? 0),
-    preferred_score: Number(score.preferred_score ?? 0),
-    evidence_score: Number(score.evidence_score ?? 0),
-    matched_skills: safeJson(score.matched_skills_json, []),
-    missing_skills: safeJson(score.missing_skills_json, []),
-    strengths: safeJson(score.strengths_json, []),
-    gaps: safeJson(score.gaps_json, []),
-    recommendation: textValue(score.recommendation),
-    resume_evidence: safeJson(score.resume_evidence_json, []),
-    model_used: textValue(score.model_used),
-  };
 }
 
 function scoreRecord(score: CandidateScore): Record<string, unknown> {
@@ -550,6 +520,12 @@ function scoreRecord(score: CandidateScore): Record<string, unknown> {
     recommendation: score.recommendation,
     resume_evidence_json: JSON.stringify(score.resume_evidence),
     model_used: score.model_used ?? 'deterministic-fallback',
+    domain_match_score: score.domain_match_score ?? 0,
+    detailed_breakdown_json: JSON.stringify(score.detailed_breakdown ?? {}),
+    requirement_results_json: JSON.stringify(score.requirement_results ?? []),
+    match_level: score.match_level ?? 'Weak Match',
+    scoring_version: MATCHING_VERSION,
+    status: 'completed',
   };
 }
 
@@ -562,7 +538,7 @@ async function saveGeneratedScore(
 ) {
   const now = Date.now();
   await DB.prepare(
-    'INSERT INTO candidate_job_scores (id, candidate_id, job_id, overall_score, domain_match_score, must_have_score, experience_score, project_score, preferred_score, evidence_score, matched_skills_json, missing_skills_json, strengths_json, gaps_json, recommendation, resume_evidence_json, model_used, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id, job_id) DO UPDATE SET overall_score = excluded.overall_score, domain_match_score = excluded.domain_match_score, must_have_score = excluded.must_have_score, experience_score = excluded.experience_score, project_score = excluded.project_score, preferred_score = excluded.preferred_score, evidence_score = excluded.evidence_score, matched_skills_json = excluded.matched_skills_json, missing_skills_json = excluded.missing_skills_json, strengths_json = excluded.strengths_json, gaps_json = excluded.gaps_json, recommendation = excluded.recommendation, resume_evidence_json = excluded.resume_evidence_json, model_used = excluded.model_used, scored_at = excluded.scored_at',
+    'INSERT INTO candidate_job_scores (id, candidate_id, job_id, overall_score, domain_match_score, must_have_score, experience_score, project_score, preferred_score, evidence_score, matched_skills_json, missing_skills_json, strengths_json, gaps_json, recommendation, resume_evidence_json, model_used, detailed_breakdown_json, requirement_results_json, match_level, scoring_version, status, scored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id, job_id) DO UPDATE SET overall_score = excluded.overall_score, domain_match_score = excluded.domain_match_score, must_have_score = excluded.must_have_score, experience_score = excluded.experience_score, project_score = excluded.project_score, preferred_score = excluded.preferred_score, evidence_score = excluded.evidence_score, matched_skills_json = excluded.matched_skills_json, missing_skills_json = excluded.missing_skills_json, strengths_json = excluded.strengths_json, gaps_json = excluded.gaps_json, recommendation = excluded.recommendation, resume_evidence_json = excluded.resume_evidence_json, model_used = excluded.model_used, detailed_breakdown_json = excluded.detailed_breakdown_json, requirement_results_json = excluded.requirement_results_json, match_level = excluded.match_level, scoring_version = excluded.scoring_version, status = excluded.status, scored_at = excluded.scored_at',
   )
     .bind(
       createId('score'),
@@ -582,6 +558,11 @@ async function saveGeneratedScore(
       score.recommendation,
       JSON.stringify(score.resume_evidence),
       score.model_used ?? 'deterministic-fallback',
+      JSON.stringify(score.detailed_breakdown ?? {}),
+      JSON.stringify(score.requirement_results ?? []),
+      score.match_level ?? 'Weak Match',
+      MATCHING_VERSION,
+      'completed',
       now,
     )
     .run();

@@ -12,6 +12,8 @@
     "intake:assistant": "node assistant/resume-intake.mjs",
     "lint": "oxlint",
     "test:career": "node --experimental-strip-types --test tests/career-classifier.test.ts",
+    "test:matching": "node --experimental-strip-types --test tests/structured-matching.test.ts",
+    "test": "npm run test:career && npm run test:matching",
     "format": "oxfmt",
     "db:generate": "drizzle-kit generate"
   },

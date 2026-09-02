@@ -81,6 +81,11 @@ export async function ensureCoreTables() {
       }>()
     ).results.map((column) => column.name),
   );
+  const jobColumns = new Set(
+    (
+      await DB.prepare('PRAGMA table_info(jobs)').all<{ name: string }>()
+    ).results.map((column) => column.name),
+  );
   const candidateDefinitions = [
     ['linkedin_url', 'TEXT'],
     ['education_json', "TEXT NOT NULL DEFAULT '[]'"],
@@ -92,6 +97,27 @@ export async function ensureCoreTables() {
     ['domain_strengths_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['architecture_level', 'TEXT'],
     ['classification_version', 'TEXT'],
+    ['classification_data_json', "TEXT NOT NULL DEFAULT '{}'"],
+  ];
+  const jobDefinitions = [
+    ['job_family', 'TEXT'],
+    ['primary_role', 'TEXT'],
+    ['critical_requirements_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['important_requirements_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['optional_requirements_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['analysis_version', 'TEXT'],
+    ['matching_status', "TEXT NOT NULL DEFAULT 'pending'"],
+    ['matching_error', 'TEXT'],
+    ['last_matched_at', 'INTEGER'],
+  ];
+  const scoreDefinitions = [
+    ['domain_match_score', 'INTEGER NOT NULL DEFAULT 0'],
+    ['detailed_breakdown_json', "TEXT NOT NULL DEFAULT '{}'"],
+    ['requirement_results_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['match_level', "TEXT NOT NULL DEFAULT 'Weak Match'"],
+    ['scoring_version', 'TEXT'],
+    ['status', "TEXT NOT NULL DEFAULT 'pending'"],
+    ['error_message', 'TEXT'],
   ];
   const processingDefinitions = [
     ['stage', "TEXT NOT NULL DEFAULT 'queued'"],
@@ -115,6 +141,11 @@ export async function ensureCoreTables() {
           `ALTER TABLE resume_processing_jobs ADD COLUMN ${name} ${definition}`,
         ),
       ),
+    ...jobDefinitions
+      .filter(([name]) => !jobColumns.has(name))
+      .map(([name, definition]) =>
+        DB.prepare(`ALTER TABLE jobs ADD COLUMN ${name} ${definition}`),
+      ),
     ...(!settingsColumns.has('intake_settings_json')
       ? [
           DB.prepare(
@@ -122,13 +153,13 @@ export async function ensureCoreTables() {
           ),
         ]
       : []),
-    ...(!scoreColumns.has('domain_match_score')
-      ? [
-          DB.prepare(
-            'ALTER TABLE candidate_job_scores ADD COLUMN domain_match_score INTEGER NOT NULL DEFAULT 0',
-          ),
-        ]
-      : []),
+    ...scoreDefinitions
+      .filter(([name]) => !scoreColumns.has(name))
+      .map(([name, definition]) =>
+        DB.prepare(
+          `ALTER TABLE candidate_job_scores ADD COLUMN ${name} ${definition}`,
+        ),
+      ),
   ];
   if (additions.length) await DB.batch(additions);
 }

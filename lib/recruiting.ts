@@ -36,6 +36,24 @@ export type CandidateScore = {
   resume_evidence: string[];
   recommendation: string;
   model_used?: string;
+  domain_match_score?: number;
+  match_level?: string;
+  detailed_breakdown?: {
+    domain: number;
+    critical: number;
+    responsibilities: number;
+    architecture: number;
+    technical: number;
+    experience: number;
+    industryRegulatory: number;
+    important: number;
+  };
+  requirement_results?: Array<{
+    requirement: string;
+    importance: string;
+    status: string;
+    evidence: string | null;
+  }>;
 };
 
 export function safeJson<T>(value: unknown, fallback: T): T {
@@ -51,11 +69,11 @@ export function normalizeScore(score: CandidateScore): CandidateScore {
     Math.max(0, Math.min(max, Math.round(Number(value) || 0)));
   const normalized = {
     ...score,
-    must_have_score: clamp(score.must_have_score, 35),
-    experience_score: clamp(score.experience_score, 25),
+    must_have_score: clamp(score.must_have_score, 25),
+    experience_score: clamp(score.experience_score, 15),
     project_score: clamp(score.project_score, 20),
-    preferred_score: clamp(score.preferred_score, 10),
-    evidence_score: clamp(score.evidence_score, 10),
+    preferred_score: clamp(score.preferred_score, 15),
+    evidence_score: clamp(score.evidence_score, 25),
   };
   normalized.overall_score = Math.min(
     100,
