@@ -1332,6 +1332,8 @@ function Jobs({
                 ? 'Matching candidates…'
                 : job.matchingStatus === 'completed_with_errors'
                   ? 'Matched with partial failures'
+                  : job.matchingStatus === 'failed'
+                    ? 'Matching failed — re-run AI matching'
                   : 'Talent Pool matching completed'}
             </small>
             <div className="job-stats">

@@ -67,6 +67,12 @@ export async function GET(request: Request) {
     await ensureCoreTables();
     await seedDefaultJob(user.organization_id);
     const DB = getBindings().DB;
+    const staleBefore = Date.now() - 10 * 60 * 1000;
+    await DB.prepare(
+      "UPDATE jobs SET matching_status = 'failed', matching_error = 'The previous matching run did not finish. Re-run matching to try again.', updated_at = ? WHERE organization_id = ? AND matching_status = 'matching' AND updated_at < ?",
+    )
+      .bind(Date.now(), user.organization_id, staleBefore)
+      .run();
     const rows = await DB.prepare(
       `SELECT jobs.id, jobs.title, jobs.client, jobs.location, jobs.employment_type, jobs.minimum_experience, jobs.required_skills_json, jobs.preferred_skills_json, jobs.structured_jd_json, jobs.job_family, jobs.primary_role, jobs.role_type, jobs.required_architecture_level, jobs.analysis_version, jobs.critical_requirements_json, jobs.important_requirements_json, jobs.optional_requirements_json, jobs.matching_status, jobs.matching_error, jobs.last_matched_at, jobs.status, jobs.updated_at, COUNT(DISTINCT CASE WHEN candidates.id IS NOT NULL AND ${completedMatchCondition('candidate_job_scores')} THEN candidate_job_scores.candidate_id END) AS applicants, COUNT(DISTINCT CASE WHEN candidates.id IS NOT NULL AND ${strongMatchCondition('candidate_job_scores')} THEN candidate_job_scores.candidate_id END) AS strong_matches FROM jobs LEFT JOIN candidate_job_scores ON candidate_job_scores.job_id = jobs.id LEFT JOIN candidates ON candidates.id = candidate_job_scores.candidate_id AND candidates.organization_id = jobs.organization_id WHERE jobs.organization_id = ? GROUP BY jobs.id ORDER BY jobs.updated_at DESC LIMIT 50`,
     )
