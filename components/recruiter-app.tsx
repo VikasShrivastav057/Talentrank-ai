@@ -178,6 +178,9 @@ type Candidate = {
       status: 'Strong Match' | 'Partial Match' | 'Not Clearly Demonstrated';
       evidence: string;
       responsibilityLevel: string;
+      matchLevel?: string;
+      evidenceLevel?: string;
+      explanation?: string;
     }>;
     gaps: Array<{
       requirement: string;
@@ -190,6 +193,52 @@ type Candidate = {
     scoreExplanation: string;
     scoreDrivers: string[];
     experienceSummary: string;
+    fitLabel?: 'Strong Fit' | 'Good Fit' | 'Moderate Fit' | 'Weak Fit' | 'Not Recommended';
+    overallSummary?: string[];
+    topMatchReasons?: Array<{
+      requirement: string;
+      evidence: string;
+      whyItMatters: string;
+      evidenceLevel: string;
+    }>;
+    mustHaveAnalysis?: Array<{
+      requirement: string;
+      status: string;
+      evidence: string;
+      explanation: string;
+    }>;
+    niceToHaveAnalysis?: Array<{
+      skill: string;
+      evidence: string;
+      valueToRole: string;
+    }>;
+    directExperienceAnalysis?: Array<{
+      label: string;
+      count: number;
+      explanation: string;
+    }>;
+    recentExperienceAnalysis?: string[];
+    domainAnalysis?: Array<{
+      domain: string;
+      estimatedYears: number | null;
+      explanation: string;
+    }>;
+    leadershipAnalysis?: string;
+    relevantProjects?: Array<{
+      company: string;
+      role: string;
+      dates: string;
+      relevantWork: string[];
+      whyThisMatters: string;
+    }>;
+    transferableSkills?: string[];
+    strengths?: string[];
+    weaknesses?: string[];
+    submissionJustification?: string | null;
+    nonSubmissionReason?: string | null;
+    recruiterRecommendation?: string;
+    confidence?: 'High' | 'Medium' | 'Low';
+    confidenceExplanation?: string;
   } | null;
   recruiterNotesStatus?: string | null;
   recruiterNotesUpdatedAt?: number;
@@ -1035,7 +1084,7 @@ function CandidateTable({
                   >
                     <Sparkles size={14} />
                     <span>
-                      <b>View AI Recruiter Notes</b>
+                      <b>AI Why Check</b>
                       <small>
                         {candidate.aiRecruiterNotes?.recommendation ??
                           (candidate.recruiterNotesStatus === 'pending'
@@ -3053,7 +3102,7 @@ function CandidateDetail({
               {item === 'analysis'
                 ? 'AI analysis'
                 : item === 'recruiter-notes'
-                  ? 'AI recruiter notes'
+                  ? 'AI Why Check'
                 : item === 'red-flags'
                   ? 'Resume red flags'
                   : item[0].toUpperCase() + item.slice(1)}
@@ -3417,15 +3466,17 @@ function RecruiterNotesContent({
         ? `\n\n${title}\n${values.map((value) => `- ${value}`).join('\n')}`
         : '';
     const content = [
-      `AI Recruiter Notes: ${candidate.name} for ${notes.jobTitle}`,
+      `AI Why Check: ${candidate.name} for ${notes.jobTitle}`,
       `AI Match: ${candidate.score}/100`,
-      `Recommendation: ${notes.recommendation}`,
-      `\nWhy This Candidate Fits\n${notes.whyFit.join(' ')}`,
+      `Overall Fit: ${notes.fitLabel ?? notes.recommendation}`,
+      `Recommendation: ${notes.recruiterRecommendation ?? notes.recommendation}`,
+      `AI Confidence: ${notes.confidence ?? 'Medium'}`,
+      `\nOverall Fit Summary\n${(notes.overallSummary ?? notes.whyFit).join(' ')}`,
       list('Strongest Matching Areas', notes.strongestMatches),
       list(
-        'Relevant Resume Evidence',
-        notes.relevantEvidence.map(
-          (item) => `${item.requirement}: ${item.evidence}`,
+        'Top Reasons This Candidate Matches',
+        (notes.topMatchReasons ?? notes.relevantEvidence).map(
+          (item) => `${item.requirement}: ${item.evidence}${(item as { whyItMatters?: string }).whyItMatters ? ` Why it matters: ${String((item as { whyItMatters?: string }).whyItMatters)}` : ''}`,
         ),
       ),
       list(
@@ -3436,10 +3487,16 @@ function RecruiterNotesContent({
       `\n\nWhy the AI Score Is High\n${notes.scoreExplanation}`,
       list('Main Score Drivers', notes.scoreDrivers),
       list('Suggested Screening Questions', notes.screeningQuestions),
+      notes.submissionJustification
+        ? `\n\nWhy I Would Submit\n${notes.submissionJustification}`
+        : '',
+      notes.nonSubmissionReason
+        ? `\n\nWhy I Would Not Submit\n${notes.nonSubmissionReason}`
+        : '',
     ].join('');
     try {
       await navigator.clipboard.writeText(content);
-      setNotice('AI Recruiter Notes copied to the clipboard.');
+      setNotice('AI Why Check copied to the clipboard.');
     } catch {
       setNotice('The notes could not be copied. Please retry.');
     }
@@ -3451,7 +3508,7 @@ function RecruiterNotesContent({
         <div className="notes-loading">
           <RefreshCw size={18} />
           <div>
-            <h2>Generating AI Recruiter Notes…</h2>
+            <h2>Generating AI Why Check…</h2>
             <p>
               The candidate ranking is ready. The job-specific evidence notes
               are still being prepared.
@@ -3466,54 +3523,42 @@ function RecruiterNotesContent({
       <div className="recruiter-notes-heading">
         <div>
           <p className="eyebrow">Candidate + job evidence analysis</p>
-          <h2>AI Recruiter Notes</h2>
+          <h2>AI Why Check</h2>
           <p className="muted-copy">
-            Specific to {candidate.name} and the {notes.jobTitle} job
-            description. The numeric score remains controlled by the stored
-            matching model.
+            Why this exact candidate received this score for the {notes.jobTitle}
+            job, based only on the stored JD and resume evidence.
           </p>
         </div>
         <button className="secondary-button" onClick={copyNotes}>
-          <Copy size={15} /> Copy AI Notes
+          <Copy size={15} /> Copy Why Check
         </button>
       </div>
 
       <section className="notes-recommendation">
-        <span>{candidate.score}/100 AI match</span>
-        <strong>{notes.recommendation}</strong>
-        <p>{notes.preview}</p>
+        <span>{candidate.score}% match</span>
+        <strong>{notes.fitLabel ?? notes.recommendation}</strong>
+        <p>{(notes.overallSummary ?? notes.whyFit).join(' ')}</p>
       </section>
 
       <section className="notes-section">
-        <h3>Why This Candidate Fits</h3>
-        {notes.whyFit.map((paragraph, index) => (
-          <p key={index}>{paragraph}</p>
-        ))}
-      </section>
-
-      <section className="notes-section">
-        <h3>Strongest Matching Areas</h3>
-        <div className="role-tags">
-          {notes.strongestMatches.map((item) => (
-            <span key={item}>{item}</span>
-          ))}
-        </div>
-      </section>
-
-      <section className="notes-section">
-        <h3>Relevant Resume Evidence</h3>
-        <div className="notes-evidence-list">
-          {notes.relevantEvidence.map((item, index) => (
-            <article key={`${item.requirement}-${index}`}>
-              <b>{item.requirement}</b>
-              <p>{item.evidence}</p>
+        <h3>Top Reasons This Candidate Matches</h3>
+        <div className="why-check-grid">
+          {(notes.topMatchReasons ?? notes.relevantEvidence).map((item, index) => (
+            <article className="why-check-card" key={`${item.requirement}-${index}`}>
+              <span>{index + 1}</span>
+              <div>
+                <b>{item.requirement}</b>
+                {(item as { evidenceLevel?: string }).evidenceLevel && <small>{String((item as { evidenceLevel?: string }).evidenceLevel)}</small>}
+                <p><strong>Resume evidence:</strong> {item.evidence}</p>
+                {(item as { whyItMatters?: string }).whyItMatters && <p><strong>Why it matters:</strong> {String((item as { whyItMatters?: string }).whyItMatters)}</p>}
+              </div>
             </article>
           ))}
         </div>
       </section>
 
       <section className="notes-section">
-        <h3>Key JD Requirements Matched</h3>
+        <h3>JD Requirement-by-Requirement Match</h3>
         <div className="requirement-note-table">
           {notes.requirementAnalysis.map((item) => (
             <article key={`${item.requirement}-${item.importance}`}>
@@ -3530,12 +3575,84 @@ function RecruiterNotesContent({
                       : 'note-missing'
                 }
               >
-                {item.status}
+                {item.matchLevel ?? item.status}
               </span>
-              <p>{item.evidence}</p>
-              <small>Responsibility level: {item.responsibilityLevel}</small>
+              <p><b>Evidence:</b> {item.evidence}<br />{item.explanation}</p>
+              <small>{item.evidenceLevel ?? item.responsibilityLevel}</small>
             </article>
           ))}
+        </div>
+      </section>
+
+      <section className="notes-section split-notes-section">
+        <div>
+          <h3>Must-Have Skills Analysis</h3>
+          <div className="why-check-stack">
+            {(notes.mustHaveAnalysis ?? []).map((item) => (
+              <article key={item.requirement}>
+                <b>{item.requirement}</b><span>{item.status}</span>
+                <p><strong>Evidence:</strong> {item.evidence}</p>
+                <p>{item.explanation}</p>
+              </article>
+            ))}
+            {!notes.mustHaveAnalysis?.length && <p>No critical requirement list was extracted from the JD.</p>}
+          </div>
+        </div>
+        <div>
+          <h3>Nice-to-Have Skills</h3>
+          <div className="why-check-stack">
+            {(notes.niceToHaveAnalysis ?? []).map((item) => (
+              <article key={item.skill}>
+                <b>{item.skill}</b>
+                <p><strong>Evidence:</strong> {item.evidence}</p>
+                <p>{item.valueToRole}</p>
+              </article>
+            ))}
+            {!notes.niceToHaveAnalysis?.length && <p>No separate optional requirements were identified in the JD.</p>}
+          </div>
+        </div>
+      </section>
+
+      <section className="notes-section">
+        <h3>Direct Experience vs Keyword Match</h3>
+        <div className="evidence-level-grid">
+          {(notes.directExperienceAnalysis ?? []).map((item) => (
+            <article key={item.label}>
+              <strong>{item.count}</strong><b>{item.label}</b><p>{item.explanation}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="notes-section split-notes-section">
+        <div>
+          <h3>Recent Experience Analysis</h3>
+          <ul>{(notes.recentExperienceAnalysis ?? [notes.experienceSummary]).map((item) => <li key={item}>{item}</li>)}</ul>
+        </div>
+        <div>
+          <h3>Domain Experience</h3>
+          {(notes.domainAnalysis ?? []).length ? (
+            <ul>{notes.domainAnalysis?.map((item) => <li key={item.domain}><b>{item.domain}{item.estimatedYears ? ` – ${item.estimatedYears} years` : ''}:</b> {item.explanation}</li>)}</ul>
+          ) : <p>No deep domain experience could be measured reliably from the resume.</p>}
+        </div>
+      </section>
+
+      <section className="notes-section">
+        <h3>Architecture / Leadership Level</h3>
+        <p>{notes.leadershipAnalysis ?? 'Leadership scope should be confirmed during screening.'}</p>
+      </section>
+
+      <section className="notes-section">
+        <h3>Most Relevant Resume Experience</h3>
+        <div className="why-check-projects">
+          {(notes.relevantProjects ?? []).map((project, index) => (
+            <article key={`${project.company}-${project.role}-${index}`}>
+              <div><b>{project.company}</b><span>{project.role} · {project.dates}</span></div>
+              <ul>{project.relevantWork.map((work) => <li key={work}>{work}</li>)}</ul>
+              <p><strong>Why this matters:</strong> {project.whyThisMatters}</p>
+            </article>
+          ))}
+          {!notes.relevantProjects?.length && <p>No sufficiently structured project or position history was extracted.</p>}
         </div>
       </section>
 
@@ -3566,6 +3683,22 @@ function RecruiterNotesContent({
         </div>
       </section>
 
+      <section className="notes-section split-notes-section">
+        <div>
+          <h3>Candidate Strengths</h3>
+          <ol>{(notes.strengths ?? notes.strongestMatches).map((item) => <li key={item}>{item}</li>)}</ol>
+        </div>
+        <div>
+          <h3>Candidate Weaknesses</h3>
+          <ol>{(notes.weaknesses ?? notes.risks).map((item) => <li key={item}>{item}</li>)}</ol>
+        </div>
+      </section>
+
+      <section className="notes-section">
+        <h3>Transferable Skills</h3>
+        {(notes.transferableSkills ?? []).length ? <ul>{notes.transferableSkills?.map((item) => <li key={item}>{item}</li>)}</ul> : <p>No separate transferable-skill claim is needed; the assessment is based on direct job evidence.</p>}
+      </section>
+
       <section className="notes-section">
         <h3>Why the AI Score Is High</h3>
         <p>{notes.scoreExplanation}</p>
@@ -3585,6 +3718,23 @@ function RecruiterNotesContent({
             <li key={question}>{question}</li>
           ))}
         </ol>
+      </section>
+
+      <section className="notes-section why-check-decision">
+        <div>
+          <h3>{notes.submissionJustification ? 'Why I Would Submit This Candidate' : 'Why I Would Not Submit This Candidate'}</h3>
+          <p>{notes.submissionJustification ?? notes.nonSubmissionReason ?? notes.preview}</p>
+        </div>
+        <div>
+          <h3>Recruiter Recommendation</h3>
+          <strong>{notes.recruiterRecommendation ?? notes.recommendation}</strong>
+          <p>{notes.scoreExplanation}</p>
+        </div>
+        <div className="why-check-confidence">
+          <h3>AI Confidence</h3>
+          <strong>{notes.confidence ?? 'Medium'}</strong>
+          <p>{notes.confidenceExplanation ?? 'Review the resume evidence and validate unclear claims during screening.'}</p>
+        </div>
       </section>
 
       <section className="notes-section notes-safety">

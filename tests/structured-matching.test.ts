@@ -350,6 +350,23 @@ void test('Security Architect notes explain exact JD evidence and the optional t
       ?.severity,
     'Minor Gap',
   );
+  assert.ok(['Strong Fit', 'Good Fit'].includes(notes.fitLabel));
+  assert.ok(notes.overallSummary.length >= 4);
+  assert.ok(notes.topMatchReasons.length >= 5);
+  assert.ok(
+    notes.mustHaveAnalysis.every((item) =>
+      ['Meets', 'Partially Meets', 'Does Not Meet'].includes(item.status),
+    ),
+  );
+  assert.ok(
+    notes.directExperienceAnalysis.some(
+      (item) => item.label === 'Direct hands-on' && item.count > 0,
+    ),
+  );
+  assert.ok(notes.leadershipAnalysis.length > 20);
+  assert.ok(notes.submissionJustification);
+  assert.equal(notes.nonSubmissionReason, null);
+  assert.ok(['High', 'Medium', 'Low'].includes(notes.confidence));
 });
 
 void test('developer notes stay specific to the developer JD', () => {
@@ -423,6 +440,10 @@ void test('adjacent developer notes reject misleading QA fit and differ by job',
   );
   assert.notEqual(developerNotes.preview, qaNotes.preview);
   assert.equal(qaNotes.recommendation, 'Not Recommended');
+  assert.equal(qaNotes.fitLabel, 'Not Recommended');
+  assert.equal(qaNotes.submissionJustification, null);
+  assert.ok(qaNotes.nonSubmissionReason);
+  assert.equal(qaNotes.recruiterRecommendation, 'Do Not Submit');
   assert.match(qaNotes.whyFit[0], /not a strong functional match/i);
   assert.ok(
     qaNotes.risks.some((risk) => /function|profession/i.test(risk)),
