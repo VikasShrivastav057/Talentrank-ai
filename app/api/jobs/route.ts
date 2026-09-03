@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { analyzeJobDescription } from '@/lib/openai';
 import { createId, ensureCoreTables, getBindings } from '@/lib/server';
 import { getSessionUser } from '@/lib/auth';
-import { matchJobAgainstTalentPool } from '@/lib/matching-engine';
+import { markJobMatchingFailed, matchJobAgainstTalentPool } from '@/lib/matching-engine';
 import { safeJson } from '@/lib/recruiting';
 import { getRequestExecutionContext } from 'vinext/shims/request-context';
 import {
@@ -174,7 +174,16 @@ export async function POST(request: Request) {
     );
     const context = getRequestExecutionContext();
     if (context) {
-      context.waitUntil(matchingTask);
+      context.waitUntil(
+        matchingTask.catch(async (error) => {
+          await markJobMatchingFailed(
+            getBindings().DB,
+            user.organization_id,
+            id,
+            error instanceof Error ? error.message : 'Matching failed.',
+          );
+        }),
+      );
       return NextResponse.json({
         ok: true,
         id,

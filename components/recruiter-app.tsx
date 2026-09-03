@@ -417,6 +417,14 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
     if (user) queueMicrotask(() => void refreshData());
   }, [user, refreshData]);
 
+  useEffect(() => {
+    if (!user || !jobList.some((job) => job.matchingStatus === 'matching')) return;
+    const timer = setInterval(() => {
+      void refreshData(activeJobIdRef.current);
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [user, jobList, refreshData]);
+
   function navigate(item: (typeof nav)[number]) {
     if (item.view === 'talent' || item.view === 'candidates') {
       setRankingMinScore(0);

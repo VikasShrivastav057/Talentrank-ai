@@ -208,51 +208,71 @@ export async function matchJobAgainstTalentPool(
   organizationId: string,
   jobId: string,
 ) {
-  const job = await DB.prepare(
-    'SELECT id, title, jd_text, structured_jd_json, analysis_version, job_description_hash FROM jobs WHERE id = ? AND organization_id = ? LIMIT 1',
-  )
-    .bind(jobId, organizationId)
-    .first<JobRow>();
-  if (!job) throw new Error('Job not found.');
-  const analysis = await analyzeAndPersistJob(DB, job);
-  const rows = await DB.prepare(
-    'SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version FROM candidates LEFT JOIN candidate_resumes ON candidate_resumes.candidate_id = candidates.id AND candidate_resumes.is_current = 1 WHERE candidates.organization_id = ?',
-  )
-    .bind(organizationId)
-    .all<CandidateRow>();
-  let completed = 0;
-  let failed = 0;
-  for (const row of rows.results) {
-    try {
-      const profile = rowToProfile(row);
-      await saveMatch(
-        DB,
-        row.id,
-        job.id,
-        profile,
-        analysis,
-        scoreStructuredCandidate(profile, analysis),
-      );
-      completed += 1;
-    } catch {
-      failed += 1;
-    }
-  }
-  await DB.prepare('DELETE FROM applications WHERE job_id = ? AND source = ?')
-    .bind(job.id, 'Talent pool scoring backfill')
-    .run();
-  await DB.prepare(
-    'UPDATE jobs SET matching_status = ?, matching_error = ?, last_matched_at = ?, updated_at = ? WHERE id = ?',
-  )
-    .bind(
-      failed ? 'completed_with_errors' : 'completed',
-      failed ? `${failed} candidate records could not be matched.` : null,
-      Date.now(),
-      Date.now(),
-      job.id,
+  try {
+    const job = await DB.prepare(
+      'SELECT id, title, jd_text, structured_jd_json, analysis_version, job_description_hash FROM jobs WHERE id = ? AND organization_id = ? LIMIT 1',
     )
+      .bind(jobId, organizationId)
+      .first<JobRow>();
+    if (!job) throw new Error('Job not found.');
+    const analysis = await analyzeAndPersistJob(DB, job);
+    const rows = await DB.prepare(
+      'SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version FROM candidates LEFT JOIN candidate_resumes ON candidate_resumes.candidate_id = candidates.id AND candidate_resumes.is_current = 1 WHERE candidates.organization_id = ?',
+    )
+      .bind(organizationId)
+      .all<CandidateRow>();
+    let completed = 0;
+    let failed = 0;
+    for (const row of rows.results) {
+      try {
+        const profile = rowToProfile(row);
+        await saveMatch(
+          DB,
+          row.id,
+          job.id,
+          profile,
+          analysis,
+          scoreStructuredCandidate(profile, analysis),
+        );
+        completed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    await DB.prepare('DELETE FROM applications WHERE job_id = ? AND source = ?')
+      .bind(job.id, 'Talent pool scoring backfill')
+      .run();
+    await DB.prepare(
+      'UPDATE jobs SET matching_status = ?, matching_error = ?, last_matched_at = ?, updated_at = ? WHERE id = ? AND organization_id = ?',
+    )
+      .bind(
+        failed ? 'completed_with_errors' : 'completed',
+        failed ? `${failed} candidate records could not be matched.` : null,
+        Date.now(),
+        Date.now(),
+        job.id,
+        organizationId,
+      )
+      .run();
+    return { completed, failed, analysis };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Matching failed.';
+    await markJobMatchingFailed(DB, organizationId, jobId, message);
+    throw error;
+  }
+}
+
+export async function markJobMatchingFailed(
+  DB: Database,
+  organizationId: string,
+  jobId: string,
+  message: string,
+) {
+  await DB.prepare(
+    "UPDATE jobs SET matching_status = 'failed', matching_error = ?, updated_at = ? WHERE id = ? AND organization_id = ?",
+  )
+    .bind(message.slice(0, 500), Date.now(), jobId, organizationId)
     .run();
-  return { completed, failed, analysis };
 }
 
 export async function matchCandidateAgainstActiveJobs(
