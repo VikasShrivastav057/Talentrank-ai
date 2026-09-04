@@ -1,3 +1,5 @@
+import { getDatabase } from '@/db';
+import type { QueryResult } from '@/db/query';
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
 import { analyzeResume } from '@/lib/openai';
@@ -34,7 +36,7 @@ export async function GET(request: Request) {
     );
   try {
     await ensureCoreTables();
-    const { DB } = getBindings();
+    const DB = getDatabase();
     const refreshTask = scheduleStaleAnalysisRefresh(DB, user.organization_id);
     const context = getRequestExecutionContext();
     if (context) context.waitUntil(refreshTask);
@@ -100,11 +102,11 @@ export async function GET(request: Request) {
       rows.results,
       8,
       async (row, index) => {
-        const resumes = resumeBatches[index] as D1Result<
+        const resumes = resumeBatches[index] as QueryResult<
           Record<string, unknown>
         >;
         const latestResume = resumes.results[0];
-        const score = (scoreBatches[index] as D1Result<Record<string, unknown>>)
+        const score = (scoreBatches[index] as QueryResult<Record<string, unknown>>)
           .results[0];
         const storedClassification = safeJson<CareerClassification | null>(
           row.classification_data_json,
@@ -127,7 +129,7 @@ export async function GET(request: Request) {
           architecture_level: classification.architectureLevel,
           classification_version: classification.version,
         });
-        const applications = applicationBatches[index] as D1Result<
+        const applications = applicationBatches[index] as QueryResult<
           Record<string, unknown>
         >;
         const name = String(row.full_name);
@@ -318,7 +320,7 @@ export async function GET(request: Request) {
 }
 
 async function listCandidates(
-  DB: ReturnType<typeof getBindings>['DB'],
+  DB: ReturnType<typeof getDatabase>,
   organizationId: string,
   parameters: URLSearchParams,
 ) {
@@ -343,7 +345,7 @@ async function listCandidates(
   const bindings: unknown[] = [organizationId];
   if (query) {
     conditions.push(
-      '(candidates.full_name LIKE ? OR candidates.primary_role LIKE ? OR candidates.location LIKE ? OR candidates.skills_json LIKE ? OR candidates.specialization_json LIKE ?)',
+      '(candidates.full_name ILIKE ? OR candidates.primary_role ILIKE ? OR candidates.location ILIKE ? OR candidates.skills_json ILIKE ? OR candidates.specialization_json ILIKE ?)',
     );
     const value = `%${query}%`;
     bindings.push(value, value, value, value, value);
@@ -533,7 +535,7 @@ async function listCandidates(
 }
 
 async function persistClassification(
-  DB: ReturnType<typeof getBindings>['DB'],
+  DB: ReturnType<typeof getDatabase>,
   candidateId: string,
   classification: CareerClassification,
 ) {
@@ -595,7 +597,7 @@ async function persistClassification(
 }
 
 function scheduleStaleAnalysisRefresh(
-  DB: ReturnType<typeof getBindings>['DB'],
+  DB: ReturnType<typeof getDatabase>,
   organizationId: string,
 ) {
   const existing = maintenanceTasks.get(organizationId);
@@ -608,7 +610,7 @@ function scheduleStaleAnalysisRefresh(
 }
 
 async function refreshStaleAnalyses(
-  DB: ReturnType<typeof getBindings>['DB'],
+  DB: ReturnType<typeof getDatabase>,
   organizationId: string,
 ) {
   const stale = await DB.prepare(
@@ -616,7 +618,7 @@ async function refreshStaleAnalyses(
      FROM candidates
      LEFT JOIN candidate_resumes
        ON candidate_resumes.candidate_id = candidates.id
-      AND candidate_resumes.is_current = 1
+      AND candidate_resumes.is_current = true
      WHERE candidates.organization_id = ?
        AND COALESCE(candidates.classification_version, '') <> ?
      LIMIT 250`,
@@ -658,7 +660,8 @@ export async function PATCH(request: Request) {
       candidateId?: string;
       action?: string;
     };
-    const { DB, FILES } = getBindings();
+    const DB = getDatabase();
+    const { FILES } = getBindings();
     if (
       body.action === 'reanalyze-all' ||
       body.action === 'reprocess-incomplete'
@@ -675,7 +678,7 @@ export async function PATCH(request: Request) {
          FROM candidates
          LEFT JOIN candidate_resumes
            ON candidate_resumes.candidate_id = candidates.id
-          AND candidate_resumes.is_current = 1
+          AND candidate_resumes.is_current = true
          WHERE candidates.organization_id = ?
            ${incompleteOnly ? "AND COALESCE(candidate_resumes.completeness_status, 'INCOMPLETE') IN ('INCOMPLETE', 'FAILED')" : ''}`,
       )
@@ -822,7 +825,7 @@ export async function PATCH(request: Request) {
         { status: 404 },
       );
     const resume = await DB.prepare(
-      'SELECT * FROM candidate_resumes WHERE candidate_id = ? AND is_current = 1 ORDER BY uploaded_at DESC LIMIT 1',
+      'SELECT * FROM candidate_resumes WHERE candidate_id = ? AND is_current = true ORDER BY uploaded_at DESC LIMIT 1',
     )
       .bind(body.candidateId)
       .first<Record<string, unknown>>();
@@ -936,7 +939,7 @@ async function mapWithConcurrency<T, R>(
 }
 
 async function repairStoredProfile(
-  DB: ReturnType<typeof getBindings>['DB'],
+  DB: ReturnType<typeof getDatabase>,
   FILES: ReturnType<typeof getBindings>['FILES'],
   row: Record<string, unknown>,
   resume?: Record<string, unknown>,

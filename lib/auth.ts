@@ -1,4 +1,5 @@
-import { createId, DEFAULT_ORG_ID, getBindings } from './server';
+import { ensureDatabaseReady, getDatabase } from '../db/index';
+import { createId, DEFAULT_ORG_ID } from './server';
 
 export const SESSION_COOKIE = 'talentrank_session';
 const ADMIN_ROLE = 'admin';
@@ -62,54 +63,9 @@ export function validatePassword(password: string) {
   return null;
 }
 
-async function addColumns(table: string, definitions: Array<[string, string]>) {
-  const { DB } = getBindings();
-  const columns = new Set(
-    (await DB.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>())
-      .results.map((column) => column.name),
-  );
-  for (const [name, definition] of definitions)
-    if (!columns.has(name))
-      await DB.prepare(
-        `ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`,
-      ).run();
-}
-
 export async function ensureAuthTables() {
-  const { DB } = getBindings();
-  await DB.batch([
-    DB.prepare("CREATE TABLE IF NOT EXISTS organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"),
-    DB.prepare("CREATE TABLE IF NOT EXISTS app_users (id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, email TEXT NOT NULL UNIQUE, full_name TEXT NOT NULL, password_hash TEXT NOT NULL, password_salt TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'recruiter', status TEXT NOT NULL DEFAULT 'active', email_verified INTEGER NOT NULL DEFAULT 0, job_title TEXT, phone_number TEXT, invitation_accepted_at INTEGER, last_login_at INTEGER, session_version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"),
-    DB.prepare('CREATE TABLE IF NOT EXISTS app_sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, session_version INTEGER NOT NULL DEFAULT 1, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, last_seen_at INTEGER, ip_address TEXT, user_agent TEXT)'),
-    DB.prepare("CREATE TABLE IF NOT EXISTS user_invitations (id TEXT PRIMARY KEY, email TEXT NOT NULL, full_name TEXT NOT NULL, organization_id TEXT NOT NULL, invited_by TEXT NOT NULL, job_title TEXT, phone_number TEXT, token_hash TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'pending', expires_at INTEGER NOT NULL, accepted_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)"),
-    DB.prepare("CREATE TABLE IF NOT EXISTS login_events (id TEXT PRIMARY KEY, user_id TEXT, organization_id TEXT, email TEXT NOT NULL, login_method TEXT NOT NULL, logged_in_at INTEGER NOT NULL, ip_address TEXT, user_agent TEXT, device_summary TEXT, device_fingerprint_hash TEXT, is_new_device INTEGER NOT NULL DEFAULT 0, notification_sent INTEGER NOT NULL DEFAULT 0, notification_error TEXT, created_at INTEGER NOT NULL)"),
-    DB.prepare('CREATE TABLE IF NOT EXISTS auth_attempts (attempt_key TEXT PRIMARY KEY, failure_count INTEGER NOT NULL DEFAULT 0, locked_until INTEGER, updated_at INTEGER NOT NULL)'),
-    DB.prepare('CREATE INDEX IF NOT EXISTS idx_app_sessions_token ON app_sessions (token_hash)'),
-    DB.prepare('CREATE INDEX IF NOT EXISTS idx_app_sessions_user ON app_sessions (user_id)'),
-    DB.prepare('CREATE INDEX IF NOT EXISTS idx_users_org_status ON app_users (organization_id, status)'),
-    DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_one_global_admin ON app_users (role) WHERE role = 'admin'"),
-    DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_invitation_open_email ON user_invitations (email) WHERE status = 'pending'"),
-    DB.prepare('CREATE INDEX IF NOT EXISTS idx_login_events_created ON login_events (created_at)'),
-  ]);
-  await addColumns('organizations', [
-    ['status', "TEXT NOT NULL DEFAULT 'active'"],
-    ['updated_at', 'INTEGER NOT NULL DEFAULT 0'],
-  ]);
-  await addColumns('app_users', [
-    ['status', "TEXT NOT NULL DEFAULT 'active'"],
-    ['email_verified', 'INTEGER NOT NULL DEFAULT 0'],
-    ['job_title', 'TEXT'],
-    ['phone_number', 'TEXT'],
-    ['invitation_accepted_at', 'INTEGER'],
-    ['last_login_at', 'INTEGER'],
-    ['session_version', 'INTEGER NOT NULL DEFAULT 1'],
-  ]);
-  await addColumns('app_sessions', [
-    ['session_version', 'INTEGER NOT NULL DEFAULT 1'],
-    ['last_seen_at', 'INTEGER'],
-    ['ip_address', 'TEXT'],
-    ['user_agent', 'TEXT'],
-  ]);
+  await ensureDatabaseReady();
+  const DB = getDatabase();
   const now = Date.now();
   await DB.prepare("INSERT INTO organizations (id, name, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?) ON CONFLICT(id) DO NOTHING")
     .bind(DEFAULT_ORG_ID, 'TalentRank Recruiting', now, now)
@@ -124,7 +80,7 @@ export async function writeAudit(
   organizationId: string,
   metadata: Record<string, unknown> = {},
 ) {
-  await getBindings().DB.prepare('INSERT INTO audit_logs (id, organization_id, user_id, action, entity_type, entity_id, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  await getDatabase().prepare('INSERT INTO audit_logs (id, organization_id, user_id, action, entity_type, entity_id, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(createId('audit'), organizationId, actor, action, targetType, targetId, JSON.stringify(metadata), Date.now())
     .run();
 }
@@ -151,7 +107,7 @@ async function readToken(request: Request) {
 
 export async function createSession(userId: string, request: Request, remember = false) {
   await ensureAuthTables();
-  const { DB } = getBindings();
+  const DB = getDatabase();
   const user = await DB.prepare('SELECT session_version FROM app_users WHERE id = ? LIMIT 1').bind(userId).first<{ session_version: number }>();
   if (!user) throw new Error('User not found');
   const token = toHex(crypto.getRandomValues(new Uint8Array(32)));
@@ -168,7 +124,7 @@ export async function getSessionUser(request: Request) {
   await ensureAuthTables();
   const token = await readToken(request);
   if (!token) return null;
-  return getBindings().DB.prepare("SELECT app_users.id, app_users.email, app_users.full_name, app_users.role, app_users.status, app_users.organization_id, app_users.session_version, organizations.name AS organization_name FROM app_sessions JOIN app_users ON app_users.id = app_sessions.user_id LEFT JOIN organizations ON organizations.id = app_users.organization_id WHERE app_sessions.token_hash = ? AND app_sessions.expires_at > ? AND app_users.status = 'active' AND app_sessions.session_version = app_users.session_version LIMIT 1")
+  return getDatabase().prepare("SELECT app_users.id, app_users.email, app_users.full_name, app_users.role, app_users.status, app_users.organization_id, app_users.session_version, organizations.name AS organization_name FROM app_sessions JOIN app_users ON app_users.id = app_sessions.user_id LEFT JOIN organizations ON organizations.id = app_users.organization_id WHERE app_sessions.token_hash = ? AND app_sessions.expires_at > ? AND app_users.status = 'active' AND app_sessions.session_version = app_users.session_version LIMIT 1")
     .bind(await digest(token), Date.now())
     .first<SessionUser>();
 }
@@ -180,7 +136,7 @@ export async function requireAdmin(request: Request) {
 
 export async function deleteSession(request: Request) {
   const token = await readToken(request);
-  if (token) await getBindings().DB.prepare('DELETE FROM app_sessions WHERE token_hash = ?').bind(await digest(token)).run();
+  if (token) await getDatabase().prepare('DELETE FROM app_sessions WHERE token_hash = ?').bind(await digest(token)).run();
 }
 
 export function sessionCookie(token: string, request: Request, maxAge: number) {
@@ -195,7 +151,7 @@ export async function registerAdministrator(fullName: string, email: string, pas
   if (!isAdministratorEmail(normalized)) throw new Error('Account creation is invitation-only.');
   const passwordError = validatePassword(password);
   if (passwordError) throw new Error(passwordError);
-  const { DB } = getBindings();
+  const DB = getDatabase();
   if (await DB.prepare('SELECT id FROM app_users WHERE email = ? LIMIT 1').bind(normalized).first()) throw new Error('Invalid email or password.');
   if (await DB.prepare("SELECT id FROM app_users WHERE role = 'admin' LIMIT 1").first()) throw new Error('Invalid email or password.');
   const credentials = await hashPassword(password);
@@ -211,12 +167,12 @@ export async function registerAdministrator(fullName: string, email: string, pas
 export async function loginDelay(email: string, request: Request) {
   await ensureAuthTables();
   const key = await digest(`${normalizeEmail(email)}|${requestMetadata(request).ip ?? 'unknown'}`);
-  const attempt = await getBindings().DB.prepare('SELECT locked_until FROM auth_attempts WHERE attempt_key = ?').bind(key).first<{ locked_until: number | null }>();
+  const attempt = await getDatabase().prepare('SELECT locked_until FROM auth_attempts WHERE attempt_key = ?').bind(key).first<{ locked_until: number | null }>();
   return { key, lockedUntil: attempt?.locked_until ?? null };
 }
 
 export async function recordLoginFailure(key: string) {
-  const { DB } = getBindings();
+  const DB = getDatabase();
   const row = await DB.prepare('SELECT failure_count FROM auth_attempts WHERE attempt_key = ?').bind(key).first<{ failure_count: number }>();
   const count = (row?.failure_count ?? 0) + 1;
   await DB.prepare('INSERT INTO auth_attempts (attempt_key, failure_count, locked_until, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(attempt_key) DO UPDATE SET failure_count = excluded.failure_count, locked_until = excluded.locked_until, updated_at = excluded.updated_at')
@@ -225,15 +181,15 @@ export async function recordLoginFailure(key: string) {
 
 export async function authenticateUser(email: string, password: string) {
   await ensureAuthTables();
-  const user = await getBindings().DB.prepare("SELECT app_users.*, organizations.name AS organization_name FROM app_users LEFT JOIN organizations ON organizations.id = app_users.organization_id WHERE app_users.email = ? LIMIT 1")
+  const user = await getDatabase().prepare("SELECT app_users.*, organizations.name AS organization_name FROM app_users LEFT JOIN organizations ON organizations.id = app_users.organization_id WHERE app_users.email = ? LIMIT 1")
     .bind(normalizeEmail(email)).first<Record<string, string | number | null>>();
   if (!user || user.status !== 'active') return null;
   if ((await hashPassword(password, String(user.password_salt))).hash !== user.password_hash) return null;
   if (isAdministratorEmail(String(user.email))) {
-    const other = await getBindings().DB.prepare("SELECT id FROM app_users WHERE role = 'admin' AND id != ? LIMIT 1").bind(user.id).first();
+    const other = await getDatabase().prepare("SELECT id FROM app_users WHERE role = 'admin' AND id != ? LIMIT 1").bind(user.id).first();
     if (other) return null;
     if (user.role !== 'admin' || user.full_name !== user.email) {
-      await getBindings().DB.prepare("UPDATE app_users SET role = 'admin', full_name = email, email_verified = 1, updated_at = ? WHERE id = ?").bind(Date.now(), user.id).run();
+      await getDatabase().prepare("UPDATE app_users SET role = 'admin', full_name = email, email_verified = 1, updated_at = ? WHERE id = ?").bind(Date.now(), user.id).run();
       await writeAudit(String(user.id), 'administrator_bootstrap', 'user', String(user.id), String(user.organization_id));
       user.role = 'admin';
       user.full_name = user.email;
@@ -244,7 +200,7 @@ export async function authenticateUser(email: string, password: string) {
 
 export async function completeSuccessfulLogin(user: Awaited<ReturnType<typeof authenticateUser>> & {}, request: Request) {
   if (!user) throw new Error('User missing');
-  const { DB } = getBindings();
+  const DB = getDatabase();
   const now = Date.now();
   const meta = requestMetadata(request);
   const fingerprint = await digest(`${meta.ip ?? ''}|${meta.userAgent ?? ''}`);
@@ -261,7 +217,7 @@ export async function completeSuccessfulLogin(user: Awaited<ReturnType<typeof au
 
 export async function createInvitation(input: { fullName: string; email: string; organizationId: string; invitedBy: string; jobTitle?: string | null; phoneNumber?: string | null }) {
   await ensureAuthTables();
-  const { DB } = getBindings();
+  const DB = getDatabase();
   const email = normalizeEmail(input.email);
   if (isAdministratorEmail(email)) throw new Error('This address is reserved for the administrator.');
   if (await DB.prepare('SELECT id FROM app_users WHERE email = ?').bind(email).first()) throw new Error('This email is already registered or invited.');
@@ -279,7 +235,7 @@ export async function acceptInvitation(token: string, password: string) {
   const error = validatePassword(password);
   if (error) throw new Error(error);
   await ensureAuthTables();
-  const { DB } = getBindings();
+  const DB = getDatabase();
   const invite = await DB.prepare("SELECT * FROM user_invitations WHERE token_hash = ? AND status = 'pending' AND expires_at > ? LIMIT 1").bind(await digest(token), Date.now()).first<Record<string, string | number | null>>();
   if (!invite) throw new Error('This invitation is invalid or has expired.');
   const credentials = await hashPassword(password);
@@ -294,8 +250,8 @@ export async function acceptInvitation(token: string, password: string) {
 }
 
 export async function revokeUserSessions(userId: string) {
-  await getBindings().DB.batch([
-    getBindings().DB.prepare('UPDATE app_users SET session_version = session_version + 1, updated_at = ? WHERE id = ?').bind(Date.now(), userId),
-    getBindings().DB.prepare('DELETE FROM app_sessions WHERE user_id = ?').bind(userId),
+  await getDatabase().batch([
+    getDatabase().prepare('UPDATE app_users SET session_version = session_version + 1, updated_at = ? WHERE id = ?').bind(Date.now(), userId),
+    getDatabase().prepare('DELETE FROM app_sessions WHERE user_id = ?').bind(userId),
   ]);
 }

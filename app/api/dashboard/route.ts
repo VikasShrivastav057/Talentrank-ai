@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { ensureCoreTables, getBindings } from '@/lib/server';
+import { ensureCoreTables } from '@/lib/server';
+import { getDatabase } from '@/db';
 import { strongMatchCondition } from '@/lib/match-policy';
 
 export async function GET(request: Request) {
@@ -11,7 +12,7 @@ export async function GET(request: Request) {
       { status: 401 },
     );
   await ensureCoreTables();
-  const { DB } = getBindings();
+  const DB = getDatabase();
   const [counts, strongMatches] = await Promise.all([
     DB.prepare(
       `SELECT

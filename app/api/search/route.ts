@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSessionUser } from '@/lib/auth';
 import { scoreCandidateForJob } from '@/lib/openai';
-import { ensureCoreTables, getBindings } from '@/lib/server';
+import { ensureCoreTables } from '@/lib/server';
+import { getDatabase } from '@/db';
 import { safeJson } from '@/lib/recruiting';
 import type { CareerClassification } from '@/lib/career-classifier';
 
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
       );
     const input = inputSchema.parse(await request.json());
     await ensureCoreTables();
-    const { DB } = getBindings();
+    const DB = getDatabase();
     const rows = input.candidateId
       ? await DB.prepare(
           'SELECT * FROM candidates WHERE id = ? AND organization_id = ? LIMIT 1',

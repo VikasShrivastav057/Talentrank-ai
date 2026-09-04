@@ -1,19 +1,23 @@
+import { sql } from 'drizzle-orm';
 import {
   index,
-  integer,
-  real,
-  sqliteTable,
+  bigint,
+  boolean,
+  doublePrecision,
+  pgTable,
   text,
   uniqueIndex,
-} from 'drizzle-orm/sqlite-core';
+} from 'drizzle-orm/pg-core';
 
-export const organizations = sqliteTable('organizations', {
+export const organizations = pgTable('organizations', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
-  createdAt: integer('created_at').notNull(),
-});
+  status: text('status').notNull().default('active'),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(0),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+}).enableRLS();
 
-export const users = sqliteTable(
+export const users = pgTable(
   'users',
   {
     id: text('id').primaryKey(),
@@ -21,14 +25,14 @@ export const users = sqliteTable(
     email: text('email').notNull(),
     fullName: text('full_name'),
     role: text('role').notNull().default('recruiter'),
-    createdAt: integer('created_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     uniqueIndex('idx_users_org_email').on(table.organizationId, table.email),
   ],
-);
+).enableRLS();
 
-export const candidates = sqliteTable(
+export const candidates = pgTable(
   'candidates',
   {
     id: text('id').primaryKey(),
@@ -40,8 +44,8 @@ export const candidates = sqliteTable(
     linkedinUrl: text('linkedin_url'),
     currentTitle: text('current_title'),
     currentCompany: text('current_company'),
-    totalExperience: real('total_experience'),
-    relevantExperience: real('relevant_experience'),
+    totalExperience: doublePrecision('total_experience'),
+    relevantExperience: doublePrecision('relevant_experience'),
     skillsJson: text('skills_json').notNull().default('[]'),
     toolsJson: text('tools_json').notNull().default('[]'),
     certificationsJson: text('certifications_json').notNull().default('[]'),
@@ -57,14 +61,14 @@ export const candidates = sqliteTable(
     relatedRolesJson: text('related_roles_json').notNull().default('[]'),
     domainStrengthsJson: text('domain_strengths_json').notNull().default('[]'),
     architectureLevel: text('architecture_level'),
-    architectureOwnershipLevel: integer('architecture_ownership_level')
+    architectureOwnershipLevel: bigint('architecture_ownership_level', { mode: 'number' })
       .notNull()
       .default(0),
-    primaryRoleConfidence: integer('primary_role_confidence')
+    primaryRoleConfidence: bigint('primary_role_confidence', { mode: 'number' })
       .notNull()
       .default(0),
-    developerStrength: integer('developer_strength').notNull().default(0),
-    architectStrength: integer('architect_strength').notNull().default(0),
+    developerStrength: bigint('developer_strength', { mode: 'number' }).notNull().default(0),
+    architectStrength: bigint('architect_strength', { mode: 'number' }).notNull().default(0),
     seniority: text('seniority'),
     leadershipLevel: text('leadership_level'),
     classificationReasonJson: text('classification_reason_json')
@@ -81,14 +85,14 @@ export const candidates = sqliteTable(
     )
       .notNull()
       .default('[]'),
-    functionConfidence: integer('function_confidence').notNull().default(0),
-    functionalExperienceYears: real('functional_experience_years')
+    functionConfidence: bigint('function_confidence', { mode: 'number' }).notNull().default(0),
+    functionalExperienceYears: doublePrecision('functional_experience_years')
       .notNull()
       .default(0),
     status: text('status').notNull().default('New'),
     source: text('source').notNull().default('Manual upload'),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     index('idx_candidates_org_status').on(table.organizationId, table.status),
@@ -110,9 +114,9 @@ export const candidates = sqliteTable(
       table.email,
     ),
   ],
-);
+).enableRLS();
 
-export const candidateResumes = sqliteTable(
+export const candidateResumes = pgTable(
   'candidate_resumes',
   {
     id: text('id').primaryKey(),
@@ -122,22 +126,22 @@ export const candidateResumes = sqliteTable(
     contentType: text('content_type'),
     resumeText: text('resume_text'),
     resumeHash: text('resume_hash').notNull(),
-    fileSize: integer('file_size').notNull().default(0),
-    extractedCharCount: integer('extracted_char_count').notNull().default(0),
-    pageCount: integer('page_count'),
+    fileSize: bigint('file_size', { mode: 'number' }).notNull().default(0),
+    extractedCharCount: bigint('extracted_char_count', { mode: 'number' }).notNull().default(0),
+    pageCount: bigint('page_count', { mode: 'number' }),
     parserVersion: text('parser_version'),
     completenessStatus: text('completeness_status')
       .notNull()
       .default('INCOMPLETE'),
-    completenessScore: integer('completeness_score').notNull().default(0),
-    parseAttempts: integer('parse_attempts').notNull().default(1),
+    completenessScore: bigint('completeness_score', { mode: 'number' }).notNull().default(0),
+    parseAttempts: bigint('parse_attempts', { mode: 'number' }).notNull().default(1),
     lastParseError: text('last_parse_error'),
-    lastProcessedAt: integer('last_processed_at'),
+    lastProcessedAt: bigint('last_processed_at', { mode: 'number' }),
     structuredResumeJson: text('structured_resume_json')
       .notNull()
       .default('{}'),
-    uploadedAt: integer('uploaded_at').notNull(),
-    isCurrent: integer('is_current', { mode: 'boolean' })
+    uploadedAt: bigint('uploaded_at', { mode: 'number' }).notNull(),
+    isCurrent: boolean('is_current')
       .notNull()
       .default(true),
   },
@@ -145,9 +149,9 @@ export const candidateResumes = sqliteTable(
     index('idx_resumes_candidate').on(table.candidateId),
     uniqueIndex('idx_resumes_hash').on(table.resumeHash),
   ],
-);
+).enableRLS();
 
-export const candidateSkills = sqliteTable(
+export const candidateSkills = pgTable(
   'candidate_skills',
   {
     id: text('id').primaryKey(),
@@ -160,9 +164,9 @@ export const candidateSkills = sqliteTable(
     index('idx_candidate_skills_candidate').on(table.candidateId),
     index('idx_candidate_skills_skill').on(table.skill),
   ],
-);
+).enableRLS();
 
-export const jobs = sqliteTable(
+export const jobs = pgTable(
   'jobs',
   {
     id: text('id').primaryKey(),
@@ -171,7 +175,7 @@ export const jobs = sqliteTable(
     client: text('client'),
     location: text('location'),
     employmentType: text('employment_type'),
-    minimumExperience: real('minimum_experience'),
+    minimumExperience: doublePrecision('minimum_experience'),
     jdText: text('jd_text').notNull(),
     requiredSkillsJson: text('required_skills_json').notNull().default('[]'),
     preferredSkillsJson: text('preferred_skills_json').notNull().default('[]'),
@@ -182,7 +186,7 @@ export const jobs = sqliteTable(
     jobFamily: text('job_family'),
     primaryRole: text('primary_role'),
     roleType: text('role_type'),
-    requiredArchitectureLevel: integer('required_architecture_level')
+    requiredArchitectureLevel: bigint('required_architecture_level', { mode: 'number' })
       .notNull()
       .default(0),
     jobDescriptionHash: text('job_description_hash'),
@@ -198,39 +202,39 @@ export const jobs = sqliteTable(
     analysisVersion: text('analysis_version'),
     matchingStatus: text('matching_status').notNull().default('pending'),
     matchingError: text('matching_error'),
-    lastMatchedAt: integer('last_matched_at'),
+    lastMatchedAt: bigint('last_matched_at', { mode: 'number' }),
     professionalFunction: text('professional_function'),
     platform: text('platform'),
     status: text('status').notNull().default('Open'),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     index('idx_jobs_org_status').on(table.organizationId, table.status),
     index('idx_jobs_org_updated').on(table.organizationId, table.updatedAt),
   ],
-);
+).enableRLS();
 
-export const jobRequirements = sqliteTable(
+export const jobRequirements = pgTable(
   'job_requirements',
   {
     id: text('id').primaryKey(),
     jobId: text('job_id').notNull(),
     requirement: text('requirement').notNull(),
     category: text('category').notNull(),
-    weight: real('weight').notNull(),
+    weight: doublePrecision('weight').notNull(),
   },
   (table) => [index('idx_job_requirements_job').on(table.jobId)],
-);
+).enableRLS();
 
-export const applications = sqliteTable(
+export const applications = pgTable(
   'applications',
   {
     id: text('id').primaryKey(),
     candidateId: text('candidate_id').notNull(),
     jobId: text('job_id').notNull(),
     resumeId: text('resume_id'),
-    applicationDate: integer('application_date').notNull(),
+    applicationDate: bigint('application_date', { mode: 'number' }).notNull(),
     source: text('source').notNull(),
     status: text('status').notNull().default('New'),
   },
@@ -242,21 +246,21 @@ export const applications = sqliteTable(
       table.jobId,
     ),
   ],
-);
+).enableRLS();
 
-export const candidateJobScores = sqliteTable(
+export const candidateJobScores = pgTable(
   'candidate_job_scores',
   {
     id: text('id').primaryKey(),
     candidateId: text('candidate_id').notNull(),
     jobId: text('job_id').notNull(),
-    overallScore: integer('overall_score').notNull(),
-    domainMatchScore: integer('domain_match_score').notNull().default(0),
-    mustHaveScore: integer('must_have_score').notNull(),
-    experienceScore: integer('experience_score').notNull(),
-    projectScore: integer('project_score').notNull(),
-    preferredScore: integer('preferred_score').notNull(),
-    evidenceScore: integer('evidence_score').notNull(),
+    overallScore: bigint('overall_score', { mode: 'number' }).notNull(),
+    domainMatchScore: bigint('domain_match_score', { mode: 'number' }).notNull().default(0),
+    mustHaveScore: bigint('must_have_score', { mode: 'number' }).notNull(),
+    experienceScore: bigint('experience_score', { mode: 'number' }).notNull(),
+    projectScore: bigint('project_score', { mode: 'number' }).notNull(),
+    preferredScore: bigint('preferred_score', { mode: 'number' }).notNull(),
+    evidenceScore: bigint('evidence_score', { mode: 'number' }).notNull(),
     matchedSkillsJson: text('matched_skills_json').notNull(),
     missingSkillsJson: text('missing_skills_json').notNull(),
     strengthsJson: text('strengths_json').notNull(),
@@ -274,19 +278,19 @@ export const candidateJobScores = sqliteTable(
     scoringVersion: text('scoring_version'),
     status: text('status').notNull().default('pending'),
     errorMessage: text('error_message'),
-    professionalFunctionMatch: integer('professional_function_match')
+    professionalFunctionMatch: bigint('professional_function_match', { mode: 'number' })
       .notNull()
       .default(0),
-    roleMatch: integer('role_match').notNull().default(0),
-    criticalRequirementMatch: integer('critical_requirement_match')
+    roleMatch: bigint('role_match', { mode: 'number' }).notNull().default(0),
+    criticalRequirementMatch: bigint('critical_requirement_match', { mode: 'number' })
       .notNull()
       .default(0),
-    responsibilityMatch: integer('responsibility_match').notNull().default(0),
-    functionalExperienceMatch: integer('functional_experience_match')
+    responsibilityMatch: bigint('responsibility_match', { mode: 'number' }).notNull().default(0),
+    functionalExperienceMatch: bigint('functional_experience_match', { mode: 'number' })
       .notNull()
       .default(0),
-    technicalMatch: integer('technical_match').notNull().default(0),
-    platformMatch: integer('platform_match').notNull().default(0),
+    technicalMatch: bigint('technical_match', { mode: 'number' }).notNull().default(0),
+    platformMatch: bigint('platform_match', { mode: 'number' }).notNull().default(0),
     candidateCategory: text('candidate_category')
       .notNull()
       .default('NOT_RECOMMENDED'),
@@ -297,8 +301,8 @@ export const candidateJobScores = sqliteTable(
       .default('{}'),
     notesVersion: text('notes_version'),
     notesStatus: text('notes_status').notNull().default('pending'),
-    notesUpdatedAt: integer('notes_updated_at'),
-    scoredAt: integer('scored_at').notNull(),
+    notesUpdatedAt: bigint('notes_updated_at', { mode: 'number' }),
+    scoredAt: bigint('scored_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     uniqueIndex('idx_scores_candidate_job').on(table.candidateId, table.jobId),
@@ -309,39 +313,39 @@ export const candidateJobScores = sqliteTable(
       table.overallScore,
     ),
   ],
-);
+).enableRLS();
 
-export const candidateBestFitTitles = sqliteTable(
+export const candidateBestFitTitles = pgTable(
   'candidate_best_fit_titles',
   {
     id: text('id').primaryKey(),
     candidateId: text('candidate_id').notNull(),
     jobTitle: text('job_title').notNull(),
-    confidence: real('confidence').notNull(),
+    confidence: doublePrecision('confidence').notNull(),
     reason: text('reason').notNull(),
-    createdAt: integer('created_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     index('idx_best_fit_candidate').on(table.candidateId),
     index('idx_best_fit_title').on(table.jobTitle),
   ],
-);
+).enableRLS();
 
-export const candidateNotes = sqliteTable(
+export const candidateNotes = pgTable(
   'candidate_notes',
   {
     id: text('id').primaryKey(),
     candidateId: text('candidate_id').notNull(),
     authorUserId: text('author_user_id').notNull(),
     note: text('note').notNull(),
-    createdAt: integer('created_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     index('idx_notes_candidate_created').on(table.candidateId, table.createdAt),
   ],
-);
+).enableRLS();
 
-export const candidateStatusHistory = sqliteTable(
+export const candidateStatusHistory = pgTable(
   'candidate_status_history',
   {
     id: text('id').primaryKey(),
@@ -349,12 +353,12 @@ export const candidateStatusHistory = sqliteTable(
     fromStatus: text('from_status'),
     toStatus: text('to_status').notNull(),
     changedByUserId: text('changed_by_user_id').notNull(),
-    createdAt: integer('created_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   },
   (table) => [index('idx_status_history_candidate').on(table.candidateId)],
-);
+).enableRLS();
 
-export const resumeProcessingJobs = sqliteTable(
+export const resumeProcessingJobs = pgTable(
   'resume_processing_jobs',
   {
     id: text('id').primaryKey(),
@@ -363,17 +367,17 @@ export const resumeProcessingJobs = sqliteTable(
     filename: text('filename').notNull(),
     status: text('status').notNull(),
     stage: text('stage').notNull().default('queued'),
-    progress: integer('progress').notNull().default(0),
-    fileSize: integer('file_size').notNull().default(0),
+    progress: bigint('progress', { mode: 'number' }).notNull().default(0),
+    fileSize: bigint('file_size', { mode: 'number' }).notNull().default(0),
     resumeHash: text('resume_hash'),
     storagePath: text('storage_path'),
-    attemptCount: integer('attempt_count').notNull().default(1),
-    completedAt: integer('completed_at'),
+    attemptCount: bigint('attempt_count', { mode: 'number' }).notNull().default(1),
+    completedAt: bigint('completed_at', { mode: 'number' }),
     errorCode: text('error_code'),
     errorMessage: text('error_message'),
     candidateId: text('candidate_id'),
-    createdAt: integer('created_at').notNull(),
-    updatedAt: integer('updated_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     index('idx_processing_org_status').on(table.organizationId, table.status),
@@ -382,9 +386,9 @@ export const resumeProcessingJobs = sqliteTable(
       table.createdAt,
     ),
   ],
-);
+).enableRLS();
 
-export const auditLogs = sqliteTable(
+export const auditLogs = pgTable(
   'audit_logs',
   {
     id: text('id').primaryKey(),
@@ -394,41 +398,97 @@ export const auditLogs = sqliteTable(
     entityType: text('entity_type').notNull(),
     entityId: text('entity_id'),
     metadataJson: text('metadata_json').notNull().default('{}'),
-    createdAt: integer('created_at').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   },
   (table) => [
     index('idx_audit_org_created').on(table.organizationId, table.createdAt),
   ],
-);
+).enableRLS();
 
-export const appUsers = sqliteTable('app_users', {
+export const appUsers = pgTable('app_users', {
   id: text('id').primaryKey(),
   organizationId: text('organization_id').notNull(),
   email: text('email').notNull().unique(),
   fullName: text('full_name').notNull(),
   passwordHash: text('password_hash').notNull(),
   passwordSalt: text('password_salt').notNull(),
+  status: text('status').notNull().default('active'),
+  emailVerified: bigint('email_verified', { mode: 'number' }).notNull().default(0),
+  jobTitle: text('job_title'),
+  phoneNumber: text('phone_number'),
+  invitationAcceptedAt: bigint('invitation_accepted_at', { mode: 'number' }),
+  lastLoginAt: bigint('last_login_at', { mode: 'number' }),
+  sessionVersion: bigint('session_version', { mode: 'number' }).notNull().default(1),
   role: text('role').notNull().default('recruiter'),
-  createdAt: integer('created_at').notNull(),
-  updatedAt: integer('updated_at').notNull(),
-});
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+}, (table) => [
+  index('idx_users_org_status').on(table.organizationId, table.status),
+  uniqueIndex('idx_one_global_admin').on(table.role).where(sql`${table.role} = 'admin'`),
+]).enableRLS();
 
-export const appSessions = sqliteTable(
+export const appSessions = pgTable(
   'app_sessions',
   {
     id: text('id').primaryKey(),
     userId: text('user_id').notNull(),
     tokenHash: text('token_hash').notNull().unique(),
-    expiresAt: integer('expires_at').notNull(),
-    createdAt: integer('created_at').notNull(),
+    sessionVersion: bigint('session_version', { mode: 'number' }).notNull().default(1),
+    lastSeenAt: bigint('last_seen_at', { mode: 'number' }),
+    ipAddress: text('ip_address'),
+    userAgent: text('user_agent'),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   },
-  (table) => [index('idx_app_sessions_token').on(table.tokenHash)],
-);
+  (table) => [index('idx_app_sessions_token').on(table.tokenHash), index('idx_app_sessions_user').on(table.userId)],
+).enableRLS();
 
-export const organizationSettings = sqliteTable('organization_settings', {
+export const organizationSettings = pgTable('organization_settings', {
   organizationId: text('organization_id').primaryKey(),
   organizationName: text('organization_name').notNull(),
   scoringWeightsJson: text('scoring_weights_json').notNull(),
   intakeSettingsJson: text('intake_settings_json').notNull().default('{}'),
-  updatedAt: integer('updated_at').notNull(),
-});
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+}).enableRLS();
+
+export const userInvitations = pgTable('user_invitations', {
+  id: text('id').primaryKey(),
+  email: text('email').notNull(),
+  fullName: text('full_name').notNull(),
+  organizationId: text('organization_id').notNull(),
+  invitedBy: text('invited_by').notNull(),
+  jobTitle: text('job_title'),
+  phoneNumber: text('phone_number'),
+  tokenHash: text('token_hash').notNull().unique(),
+  status: text('status').notNull().default('pending'),
+  expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+  acceptedAt: bigint('accepted_at', { mode: 'number' }),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+}, (table) => [
+  uniqueIndex('idx_invitation_open_email').on(table.email).where(sql`${table.status} = 'pending'`),
+]).enableRLS();
+
+export const loginEvents = pgTable('login_events', {
+  id: text('id').primaryKey(),
+  userId: text('user_id'),
+  organizationId: text('organization_id'),
+  email: text('email').notNull(),
+  loginMethod: text('login_method').notNull(),
+  loggedInAt: bigint('logged_in_at', { mode: 'number' }).notNull(),
+  ipAddress: text('ip_address'),
+  userAgent: text('user_agent'),
+  deviceSummary: text('device_summary'),
+  deviceFingerprintHash: text('device_fingerprint_hash'),
+  isNewDevice: bigint('is_new_device', { mode: 'number' }).notNull().default(0),
+  notificationSent: bigint('notification_sent', { mode: 'number' }).notNull().default(0),
+  notificationError: text('notification_error'),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+}, (table) => [index('idx_login_events_created').on(table.createdAt)]).enableRLS();
+
+export const authAttempts = pgTable('auth_attempts', {
+  attemptKey: text('attempt_key').primaryKey(),
+  failureCount: bigint('failure_count', { mode: 'number' }).notNull().default(0),
+  lockedUntil: bigint('locked_until', { mode: 'number' }),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+}).enableRLS();

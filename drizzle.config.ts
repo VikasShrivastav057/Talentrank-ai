@@ -1,3 +1,8 @@
 import { defineConfig } from 'drizzle-kit';
 
-export default defineConfig({ out: './drizzle', schema: './db/schema.ts', dialect: 'sqlite' });
+// Generation is offline; the explicit migration script loads .env.local.
+export default defineConfig({
+  out: './drizzle-postgres',
+  schema: './db/schema.ts',
+  dialect: 'postgresql',
+});

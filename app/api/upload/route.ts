@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { getDatabase } from '@/db';
 import { analyzeResume, scoreCandidateForJob } from '@/lib/openai';
 import { createId, ensureCoreTables, getBindings } from '@/lib/server';
 import { getSessionUser } from '@/lib/auth';
@@ -46,7 +47,8 @@ export async function POST(request: Request) {
 
   try {
     await ensureCoreTables();
-    const { DB, FILES } = getBindings();
+    const DB = getDatabase();
+    const { FILES } = getBindings();
     const settings = await DB.prepare(
       'SELECT intake_settings_json FROM organization_settings WHERE organization_id = ? LIMIT 1',
     )
@@ -266,7 +268,7 @@ export async function POST(request: Request) {
 
     const resumeId = createId('resume');
     await DB.prepare(
-      'INSERT INTO candidate_resumes (id, candidate_id, original_filename, storage_path, content_type, resume_text, resume_hash, uploaded_at, is_current) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)',
+      'INSERT INTO candidate_resumes (id, candidate_id, original_filename, storage_path, content_type, resume_text, resume_hash, uploaded_at, is_current) VALUES (?, ?, ?, ?, ?, ?, ?, ?, true)',
     )
       .bind(
         resumeId,
@@ -454,8 +456,8 @@ export async function POST(request: Request) {
     const message =
       error instanceof Error ? error.message : 'Processing failed';
     try {
-      await getBindings()
-        .DB.prepare(
+      await getDatabase()
+        .prepare(
           'INSERT INTO resume_processing_jobs (id, organization_id, job_id, filename, status, stage, progress, file_size, resume_hash, storage_path, error_code, error_message, attempt_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, stage = excluded.stage, error_code = excluded.error_code, error_message = excluded.error_message, updated_at = excluded.updated_at',
         )
         .bind(

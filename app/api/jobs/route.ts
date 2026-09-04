@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { analyzeJobDescription } from '@/lib/openai';
-import { createId, ensureCoreTables, getBindings } from '@/lib/server';
+import { createId, ensureCoreTables } from '@/lib/server';
+import { getDatabase } from '@/db';
 import { getSessionUser } from '@/lib/auth';
 import { markJobMatchingFailed, matchJobAgainstTalentPool } from '@/lib/matching-engine';
 import { safeJson } from '@/lib/recruiting';
@@ -22,7 +23,7 @@ const jobInput = z.object({
 });
 
 async function seedDefaultJob(organizationId: string) {
-  const { DB } = getBindings();
+  const DB = getDatabase();
   const count = await DB.prepare(
     'SELECT COUNT(*) AS count FROM jobs WHERE organization_id = ?',
   )
@@ -66,7 +67,7 @@ export async function GET(request: Request) {
       );
     await ensureCoreTables();
     await seedDefaultJob(user.organization_id);
-    const DB = getBindings().DB;
+    const DB = getDatabase();
     const staleBefore = Date.now() - 10 * 60 * 1000;
     await DB.prepare(
       "UPDATE jobs SET matching_status = 'failed', matching_error = 'The previous matching run did not finish. Re-run matching to try again.', updated_at = ? WHERE organization_id = ? AND matching_status = 'matching' AND updated_at < ?",
@@ -151,8 +152,8 @@ export async function POST(request: Request) {
     await ensureCoreTables();
     const id = createId('job');
     const now = Date.now();
-    await getBindings()
-      .DB.prepare(
+    await getDatabase()
+      .prepare(
         'INSERT INTO jobs (id, organization_id, title, client, location, employment_type, minimum_experience, jd_text, required_skills_json, preferred_skills_json, structured_jd_json, notes, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .bind(
@@ -174,7 +175,7 @@ export async function POST(request: Request) {
       )
       .run();
     const matchingTask = matchJobAgainstTalentPool(
-      getBindings().DB,
+      getDatabase(),
       user.organization_id,
       id,
     );
@@ -183,7 +184,7 @@ export async function POST(request: Request) {
       context.waitUntil(
         matchingTask.catch(async (error) => {
           await markJobMatchingFailed(
-            getBindings().DB,
+            getDatabase(),
             user.organization_id,
             id,
             error instanceof Error ? error.message : 'Matching failed.',
@@ -231,8 +232,8 @@ export async function PATCH(request: Request) {
     await ensureCoreTables();
     if (input.action === 'close' || input.action === 'reopen') {
       const status = input.action === 'close' ? 'Closed' : 'Open';
-      const result = await getBindings()
-        .DB.prepare(
+      const result = await getDatabase()
+        .prepare(
           'UPDATE jobs SET status = ?, updated_at = ? WHERE id = ? AND organization_id = ?',
         )
         .bind(status, Date.now(), input.jobId, user.organization_id)
@@ -241,7 +242,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ ok: true, status });
     }
     const matching = await matchJobAgainstTalentPool(
-      getBindings().DB,
+      getDatabase(),
       user.organization_id,
       input.jobId,
     );

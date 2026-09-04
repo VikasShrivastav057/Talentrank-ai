@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/auth';
-import { ensureCoreTables, getBindings } from '@/lib/server';
+import { ensureCoreTables } from '@/lib/server';
+import { getDatabase } from '@/db';
 
 export async function GET(request: Request) {
   const user = await getSessionUser(request);
@@ -15,8 +16,8 @@ export async function GET(request: Request) {
     Number(new URL(request.url).searchParams.get('page') ?? 1),
   );
   const limit = 50;
-  const rows = await getBindings()
-    .DB.prepare(
+  const rows = await getDatabase()
+    .prepare(
       `SELECT processing.id, processing.job_id, processing.filename, processing.status,
         processing.stage, processing.progress, processing.error_message,
         processing.candidate_id, processing.created_at, processing.updated_at,
@@ -24,7 +25,7 @@ export async function GET(request: Request) {
         candidates.primary_domain, resumes.id AS resume_id
        FROM resume_processing_jobs processing
        LEFT JOIN candidates ON candidates.id = processing.candidate_id
-       LEFT JOIN candidate_resumes resumes ON resumes.candidate_id = processing.candidate_id AND resumes.is_current = 1
+       LEFT JOIN candidate_resumes resumes ON resumes.candidate_id = processing.candidate_id AND resumes.is_current = true
        WHERE processing.organization_id = ?
        ORDER BY processing.created_at DESC LIMIT ? OFFSET ?`,
     )

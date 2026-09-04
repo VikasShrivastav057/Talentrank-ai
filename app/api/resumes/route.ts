@@ -1,4 +1,5 @@
 import { getSessionUser } from '@/lib/auth';
+import { getDatabase } from '@/db';
 import { ensureCoreTables, getBindings } from '@/lib/server';
 
 export async function GET(request: Request) {
@@ -7,7 +8,8 @@ export async function GET(request: Request) {
   await ensureCoreTables();
   const id = new URL(request.url).searchParams.get('id');
   if (!id) return new Response('Resume id required.', { status: 400 });
-  const { DB, FILES } = getBindings();
+  const DB = getDatabase();
+  const { FILES } = getBindings();
   const resume = await DB.prepare(
     'SELECT candidate_resumes.storage_path, candidate_resumes.original_filename, candidate_resumes.content_type FROM candidate_resumes JOIN candidates ON candidates.id = candidate_resumes.candidate_id WHERE candidate_resumes.id = ? AND candidates.organization_id = ? LIMIT 1',
   )

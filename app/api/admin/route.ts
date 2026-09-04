@@ -1,19 +1,20 @@
+import { getDatabase } from '@/db';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { createInvitation, ensureAuthTables, requireAdmin, revokeUserSessions, writeAudit } from '@/lib/auth';
 import { sendInvitationEmail } from '@/lib/email';
-import { createId, getBindings } from '@/lib/server';
+import { createId } from '@/lib/server';
 
 export async function GET(request: Request) {
   const admin = await requireAdmin(request);
   if (!admin) return NextResponse.json({ error: 'Access denied.' }, { status: 403 });
-  const { DB } = getBindings();
+  const DB = getDatabase();
   const [users, organizations, invitations, logins, audits, totals] = await Promise.all([
-    DB.prepare('SELECT app_users.id, app_users.full_name AS fullName, app_users.email, app_users.role, app_users.status, app_users.organization_id AS organizationId, organizations.name AS organizationName, app_users.last_login_at AS lastLoginAt FROM app_users LEFT JOIN organizations ON organizations.id = app_users.organization_id ORDER BY app_users.created_at DESC').all(),
-    DB.prepare('SELECT id, name, status, created_at AS createdAt FROM organizations ORDER BY name').all(),
-    DB.prepare('SELECT user_invitations.id, user_invitations.full_name AS fullName, user_invitations.email, user_invitations.status, user_invitations.expires_at AS expiresAt, organizations.name AS organizationName FROM user_invitations LEFT JOIN organizations ON organizations.id = user_invitations.organization_id ORDER BY user_invitations.created_at DESC LIMIT 50').all(),
-    DB.prepare('SELECT email, logged_in_at AS loggedInAt, device_summary AS deviceSummary, is_new_device AS isNewDevice, notification_sent AS notificationSent, notification_error AS notificationError FROM login_events ORDER BY logged_in_at DESC LIMIT 30').all(),
-    DB.prepare('SELECT action, entity_type AS targetType, created_at AS createdAt, metadata_json AS metadata FROM audit_logs ORDER BY created_at DESC LIMIT 40').all(),
+    DB.prepare('SELECT app_users.id, app_users.full_name AS "fullName", app_users.email, app_users.role, app_users.status, app_users.organization_id AS "organizationId", organizations.name AS "organizationName", app_users.last_login_at AS "lastLoginAt" FROM app_users LEFT JOIN organizations ON organizations.id = app_users.organization_id ORDER BY app_users.created_at DESC').all(),
+    DB.prepare('SELECT id, name, status, created_at AS "createdAt" FROM organizations ORDER BY name').all(),
+    DB.prepare('SELECT user_invitations.id, user_invitations.full_name AS "fullName", user_invitations.email, user_invitations.status, user_invitations.expires_at AS "expiresAt", organizations.name AS "organizationName" FROM user_invitations LEFT JOIN organizations ON organizations.id = user_invitations.organization_id ORDER BY user_invitations.created_at DESC LIMIT 50').all(),
+    DB.prepare('SELECT email, logged_in_at AS "loggedInAt", device_summary AS "deviceSummary", is_new_device AS "isNewDevice", notification_sent AS "notificationSent", notification_error AS "notificationError" FROM login_events ORDER BY logged_in_at DESC LIMIT 30').all(),
+    DB.prepare('SELECT action, entity_type AS "targetType", created_at AS "createdAt", metadata_json AS metadata FROM audit_logs ORDER BY created_at DESC LIMIT 40').all(),
     DB.prepare('SELECT (SELECT COUNT(*) FROM jobs) jobs, (SELECT COUNT(*) FROM candidates) candidates, (SELECT COUNT(*) FROM candidate_resumes) resumes, (SELECT COUNT(*) FROM candidate_job_scores) scores').first(),
   ]);
   return NextResponse.json({ users: users.results, organizations: organizations.results, invitations: invitations.results, logins: logins.results, audits: audits.results, totals });
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
   try {
     await ensureAuthTables();
     const input = actionSchema.parse(await request.json());
-    const { DB } = getBindings();
+    const DB = getDatabase();
     if (input.action === 'createOrganization') {
       const id = createId('org'); const now = Date.now();
       await DB.prepare("INSERT INTO organizations (id, name, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?)").bind(id, input.name, now, now).run();

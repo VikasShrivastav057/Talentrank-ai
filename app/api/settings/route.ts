@@ -1,7 +1,7 @@
+import { getDatabase } from '@/db';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getSessionUser } from '@/lib/auth';
-import { getBindings } from '@/lib/server';
 
 const schema = z
   .object({
@@ -37,21 +37,7 @@ export async function PUT(request: Request) {
         { status: 401 },
       );
     const input = schema.parse(await request.json());
-    const { DB } = getBindings();
-    await DB.prepare(
-      'CREATE TABLE IF NOT EXISTS organization_settings (organization_id TEXT PRIMARY KEY, organization_name TEXT NOT NULL, scoring_weights_json TEXT NOT NULL, updated_at INTEGER NOT NULL)',
-    ).run();
-    const settingsColumns = new Set(
-      (
-        await DB.prepare('PRAGMA table_info(organization_settings)').all<{
-          name: string;
-        }>()
-      ).results.map((column) => column.name),
-    );
-    if (!settingsColumns.has('intake_settings_json'))
-      await DB.prepare(
-        "ALTER TABLE organization_settings ADD COLUMN intake_settings_json TEXT NOT NULL DEFAULT '{}'",
-      ).run();
+    const DB = getDatabase();
     await DB.batch([
       DB.prepare(
         'UPDATE app_users SET full_name = ?, updated_at = ? WHERE id = ?',
