@@ -352,3 +352,21 @@ void test('resume completeness rejects title-only records and accepts full caree
   assert.ok(['COMPLETE', 'LIKELY_COMPLETE'].includes(complete.status));
   assert.ok(complete.employmentSignals >= 2);
 });
+
+void test('compact dated resumes are usable while sparse multi-page extracts need review', () => {
+  const resume = [
+    'Taylor Example',
+    'Data Engineer',
+    'Technical Skills',
+    'Python, SQL, Snowflake, dbt, and Azure Data Factory.',
+    'Work Experience',
+    'Example Labs | Data Engineer | Jan 2021 – Nov 2024',
+    'Built ETL pipelines for analytics and wrote data-quality checks for operational reports.',
+    'Maintained dbt transformations, investigated failed jobs, and documented ingestion processes.',
+    'Education',
+    'BSc in Computer Science.',
+  ].join('\n');
+  assert.equal(assessResumeCompleteness(resume, 1).status, 'LIKELY_COMPLETE');
+  assert.equal(assessResumeCompleteness(resume, 3).status, 'INCOMPLETE');
+  assert.equal(assessResumeCompleteness('Senior Data Engineer', 1).status, 'FAILED');
+});

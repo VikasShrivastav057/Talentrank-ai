@@ -9,6 +9,7 @@ import {
   domainCompatibility,
 } from '@/lib/career-classifier';
 import { matchCandidateAgainstActiveJobs } from '@/lib/matching-engine';
+import { isResumeReady } from '@/lib/resume-quality';
 
 const supported = new Set([
   'application/pdf',
@@ -129,9 +130,7 @@ export async function POST(request: Request) {
       profile.current_title,
     );
     const parseQuality = profile.resume_parse;
-    const parseReady =
-      parseQuality?.status === 'COMPLETE' ||
-      parseQuality?.status === 'LIKELY_COMPLETE';
+    const parseReady = isResumeReady(parseQuality);
     if (!parseReady) {
       classification.primaryRole = 'Needs Reprocessing';
       classification.primaryRoleConfidence = 0;
@@ -140,21 +139,21 @@ export async function POST(request: Request) {
         ...(parseQuality?.concerns ?? []),
       ];
     }
-    const candidateStatus = parseReady
-      ? 'AI Reviewed'
-      : 'Resume Processing Incomplete';
+    const candidateStatus = !parseReady
+      ? 'Resume Processing Incomplete'
+      : profile.analysis_mode === 'openai' ? 'AI Reviewed' : 'New';
     await DB.prepare(
       'UPDATE resume_processing_jobs SET stage = ?, progress = ?, updated_at = ? WHERE id = ?',
     )
       .bind('Candidate profile', 60, Date.now(), processingId)
       .run();
-    const possibleExisting = profile.email
+    const possibleExisting = parseReady && profile.email
       ? await DB.prepare(
           'SELECT id FROM candidates WHERE organization_id = ? AND lower(email) = lower(?) LIMIT 1',
         )
           .bind(user.organization_id, profile.email)
           .first<{ id: string }>()
-      : profile.phone
+      : parseReady && profile.phone
         ? await DB.prepare(
             'SELECT id FROM candidates WHERE organization_id = ? AND phone = ? LIMIT 1',
           )
@@ -165,7 +164,7 @@ export async function POST(request: Request) {
 
     if (possibleExisting) {
       await DB.prepare(
-        'UPDATE candidates SET full_name = ?, email = COALESCE(?, email), phone = COALESCE(?, phone), location = COALESCE(?, location), linkedin_url = COALESCE(?, linkedin_url), current_title = ?, current_company = COALESCE(?, current_company), total_experience = ?, relevant_experience = ?, skills_json = ?, tools_json = ?, certifications_json = ?, domains_json = ?, education_json = ?, projects_json = ?, previous_companies_json = ?, ai_summary = ?, primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, architecture_ownership_level = ?, primary_role_confidence = ?, developer_strength = ?, architect_strength = ?, seniority = ?, leadership_level = ?, specialization_json = ?, classification_reason_json = ?, classification_data_json = ?, classification_version = ?, status = ?, updated_at = ? WHERE id = ?',
+        "UPDATE candidates SET full_name = ?, email = COALESCE(?, email), phone = COALESCE(?, phone), location = COALESCE(?, location), linkedin_url = COALESCE(?, linkedin_url), current_title = ?, current_company = COALESCE(?, current_company), total_experience = ?, relevant_experience = ?, skills_json = ?, tools_json = ?, certifications_json = ?, domains_json = ?, education_json = ?, projects_json = ?, previous_companies_json = ?, ai_summary = ?, primary_role = ?, primary_domain = ?, related_roles_json = ?, domain_strengths_json = ?, architecture_level = ?, architecture_ownership_level = ?, primary_role_confidence = ?, developer_strength = ?, architect_strength = ?, seniority = ?, leadership_level = ?, specialization_json = ?, classification_reason_json = ?, classification_data_json = ?, classification_version = ?, status = CASE WHEN status IN ('New', 'AI Reviewed', 'Resume Processing Incomplete', 'Original Resume Missing') THEN ? ELSE status END, updated_at = ? WHERE id = ?",
       )
         .bind(
           profile.full_name,
@@ -265,49 +264,53 @@ export async function POST(request: Request) {
       .run();
 
     const resumeId = createId('resume');
-    await DB.prepare(
-      'INSERT INTO candidate_resumes (id, candidate_id, original_filename, storage_path, content_type, resume_text, resume_hash, uploaded_at, is_current) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)',
-    )
-      .bind(
-        resumeId,
-        candidateId,
-        file.name,
-        storagePath,
-        file.type,
-        profile.resume_text ?? '',
-        hash,
-        now,
+    await DB.batch([
+      DB.prepare('UPDATE candidate_resumes SET is_current = 0 WHERE candidate_id = ? AND is_current = 1')
+        .bind(candidateId),
+      DB.prepare(
+        'INSERT INTO candidate_resumes (id, candidate_id, original_filename, storage_path, content_type, resume_text, resume_hash, uploaded_at, is_current) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)',
       )
-      .run();
-    await DB.prepare(
-      'UPDATE candidate_resumes SET file_size = ?, extracted_char_count = ?, page_count = ?, parser_version = ?, completeness_status = ?, completeness_score = ?, parse_attempts = ?, last_parse_error = ?, last_processed_at = ?, structured_resume_json = ? WHERE id = ?',
-    )
-      .bind(
-        file.size,
-        parseQuality?.extractedCharacters ?? 0,
-        parseQuality?.pageCount ?? null,
-        parseQuality?.parserVersion ?? null,
-        parseQuality?.status ?? 'FAILED',
-        parseQuality?.score ?? 0,
-        1,
-        parseReady ? null : (parseQuality?.concerns.join(' ') ?? 'Extraction failed.'),
-        Date.now(),
-        JSON.stringify({
-          profile: {
-            currentTitle: profile.current_title,
-            totalExperience: profile.total_experience,
-            skills: profile.skills,
-            education: profile.education ?? [],
-            certifications: profile.certifications,
-            projects: profile.projects ?? [],
-            previousCompanies: profile.previous_companies ?? [],
-          },
-          classification,
-          parseQuality,
-        }),
-        resumeId,
+        .bind(
+          resumeId,
+          candidateId,
+          file.name,
+          storagePath,
+          file.type,
+          profile.resume_text ?? '',
+          hash,
+          now,
+        ),
+      DB.prepare(
+        'UPDATE candidate_resumes SET file_size = ?, extracted_char_count = ?, page_count = ?, parser_version = ?, completeness_status = ?, completeness_score = ?, parse_attempts = ?, last_parse_error = ?, last_processed_at = ?, structured_resume_json = ? WHERE id = ?',
       )
-      .run();
+        .bind(
+          file.size,
+          parseQuality?.extractedCharacters ?? 0,
+          parseQuality?.pageCount ?? null,
+          parseQuality?.parserVersion ?? null,
+          parseQuality?.status ?? 'FAILED',
+          parseQuality?.score ?? 0,
+          1,
+          parseReady ? null : (profile.analysis_issue ?? parseQuality?.concerns.join(' ') ?? 'Extraction failed.'),
+          Date.now(),
+          JSON.stringify({
+            profile: {
+              currentTitle: profile.current_title,
+              totalExperience: profile.total_experience,
+              skills: profile.skills,
+              education: profile.education ?? [],
+              certifications: profile.certifications,
+              projects: profile.projects ?? [],
+              previousCompanies: profile.previous_companies ?? [],
+            },
+            classification,
+            parseQuality,
+            analysisMode: profile.analysis_mode,
+            analysisIssue: profile.analysis_issue,
+          }),
+          resumeId,
+        ),
+    ]);
     let score: Awaited<ReturnType<typeof scoreCandidateForJob>> | null = null;
     if (parseReady && jobId && intake.automaticScoring) {
       const job = await DB.prepare(
@@ -339,7 +342,7 @@ export async function POST(request: Request) {
           resumeId,
           now,
           'Resume intake',
-          'AI Reviewed',
+          candidateStatus,
         )
         .run();
       await DB.prepare(
@@ -441,8 +444,10 @@ export async function POST(request: Request) {
           score: score?.overall_score ?? null,
           recommendation: score
             ? recommendationLabel(score.overall_score)
-            : 'Added to talent pool',
+            : parseReady ? 'Added to talent pool' : 'Original saved. Resume extraction needs review.',
           analysisMode: profile.analysis_mode,
+          analysisIssue: profile.analysis_issue,
+          ...(!parseReady ? { error: profile.analysis_issue ?? parseQuality?.concerns.join(' ') } : {}),
           activeJobsMatched: activeJobMatching.completed,
           progress: 100,
           stage: parseReady ? 'Completed' : 'Incomplete extraction',

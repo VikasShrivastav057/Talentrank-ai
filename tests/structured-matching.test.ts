@@ -6,6 +6,7 @@ import {
 } from '../lib/job-intelligence.ts';
 import type { CandidateProfile } from '../lib/recruiting.ts';
 import { buildRecruiterNotes } from '../lib/recruiter-notes.ts';
+import { buildCandidateInsights } from '../lib/candidate-insights.ts';
 
 function profile(
   title: string,
@@ -427,4 +428,67 @@ void test('adjacent developer notes reject misleading QA fit and differ by job',
   assert.ok(
     qaNotes.risks.some((risk) => /function|profession/i.test(risk)),
   );
+});
+
+void test('two developers matched to the same job get their own evidence and screening prompts', () => {
+  const job = analyzeJobStructure(
+    'Salesforce Developer. Must have Salesforce Platform and Salesforce CPQ. Build and integrate Salesforce applications.',
+    'Salesforce Developer',
+  );
+  assert.ok(job.critical_requirements.includes('Salesforce CPQ'));
+  const candidates = [
+    profile('Salesforce Developer', [
+      'Salesforce Developer with 8 years of experience.',
+      'Developed Salesforce Platform automation for the returns department and cut refund handling time by 25%.',
+      'Implemented Salesforce CPQ product configuration and tested discount rules for field sales.',
+      'Owned release validation and documented error recovery for the billing team.',
+    ].join('\n'), 8),
+    profile('Salesforce Developer', [
+      'Salesforce Developer with 8 years of experience.',
+      'Built Salesforce Platform integrations to sync pharmacy inventory and reduced reconciliation time by 30%.',
+      'Developed Apex services and integrated application data with a healthcare reporting service.',
+      'Owned deployment and validated retry handling for failed inventory transfers.',
+    ].join('\n'), 8),
+  ];
+  const scores = candidates.map((candidate) => scoreStructuredCandidate(candidate, job));
+  assert.equal(scores[0].professional_function_match, scores[1].professional_function_match);
+  assert.match(scores[0].explanation ?? '', /refund handling/);
+  assert.match(scores[1].explanation ?? '', /pharmacy inventory/);
+  assert.match(scores[1].potential_gap ?? '', /Verify direct experience with Salesforce CPQ/i);
+  assert.notEqual(scores[0].potential_gap, scores[1].potential_gap);
+
+  const insights = candidates.map((candidate, index) => buildCandidateInsights(
+    'Salesforce Developer with Salesforce Platform and Salesforce CPQ',
+    {
+      title: candidate.current_title,
+      resumeText: candidate.resume_text ?? '',
+      skills: candidate.skills,
+      matched: scores[index].matched_skills,
+      missing: scores[index].missing_skills,
+      strengths: scores[index].strengths,
+      evidence: scores[index].resume_evidence,
+      relevantExperience: candidate.relevant_experience,
+      evidenceScore: scores[index].evidence_score,
+    },
+  ));
+  assert.match(insights[0].questions[0].question, /refund handling/);
+  assert.match(insights[1].questions[0].question, /pharmacy inventory/);
+  assert.ok(insights[1].redFlags.some((flag) => /Salesforce CPQ/.test(flag.detail)));
+});
+
+void test('an incomplete extraction gives a repair check without inventing screening questions', () => {
+  const insights = buildCandidateInsights('Salesforce Developer', {
+    title: 'Salesforce Developer',
+    resumeText: 'Partial header and job title',
+    resumeReady: false,
+    skills: ['Salesforce'],
+    matched: [],
+    missing: [],
+    strengths: [],
+    evidence: [],
+    relevantExperience: 0,
+    evidenceScore: 0,
+  });
+  assert.deepEqual(insights.questions, []);
+  assert.equal(insights.redFlags[0].label, 'Résumé extraction needs review');
 });

@@ -549,12 +549,13 @@ export function analyzeJobStructure(
   };
 }
 
+const deliveryAction = /\b(?:architected|built|designed|developed|implemented|integrated|led|owned|reduced|tested|validated)\b/i;
+
 function findEvidence(resume: string, requirement: string) {
   const definition = REQUIREMENTS.find((item) => item.name === requirement);
   if (!definition) return null;
-  return (
-    sentences(resume).find((line) => definition.aliases.test(line)) ?? null
-  );
+  const matches = sentences(resume).filter((line) => definition.aliases.test(line));
+  return matches.find((line) => line.length >= 40 && deliveryAction.test(line)) ?? matches[0] ?? null;
 }
 
 function scoreRequirementSet(
@@ -581,6 +582,51 @@ function scoreRequirementSet(
       .filter((item) => !item.evidence)
       .map((item) => item.requirement),
     evidence: matched.map((item) => item.evidence as string),
+  };
+}
+
+export function describeJobMatch(score: CandidateScore) {
+  if (score.candidate_category === 'PENDING_REPROCESSING')
+    return {
+      explanation: 'The résumé needs reprocessing before a reliable match can be explained.',
+      potential_gap: 'A complete, readable résumé is required for job-specific checks.',
+    };
+
+  const requirements = score.requirement_results ?? [];
+  const matches = unique([
+    ...requirements.filter((item) => item.status === 'strong_match' && item.evidence).map((item) => item.requirement),
+    ...score.matched_skills,
+  ]).slice(0, 3);
+  const passages = unique(score.resume_evidence).filter((item) => item.length >= 35);
+  const evidence = passages.find((item) => deliveryAction.test(item)) ?? passages[0];
+  const compactEvidence = evidence?.replace(/\s+/g, ' ').trim();
+  const excerpt = compactEvidence && compactEvidence.length > 165
+    ? compactEvidence.slice(0, 164).replace(/\s+\S*$/, '') + '…'
+    : compactEvidence;
+  const functionGap = score.professional_function_match != null &&
+    score.professional_function_match < 65 && score.potential_gap;
+  const missing = unique([
+    ...requirements
+      .filter((item) => item.importance !== 'optional' && item.status !== 'strong_match')
+      .map((item) => item.requirement),
+    ...score.missing_skills.filter((skill) => !requirements.some((item) => item.requirement === skill && item.importance === 'optional')),
+  ]).slice(0, 3);
+
+  const explanation = [
+    functionGap ? score.explanation : '',
+    matches.length ? `Résumé evidence for ${matches.join(', ')}.` : '',
+    excerpt ? `Example: “${excerpt}”` : '',
+  ].filter(Boolean).join(' ');
+
+  return {
+    explanation: explanation || 'The extracted résumé provides limited detail for this match. Review the job requirements against the original file.',
+    potential_gap: functionGap
+      ? score.potential_gap!
+      : missing.length
+        ? `Verify direct experience with ${missing.join(', ')}. The extracted résumé does not clearly demonstrate the required depth.`
+        : matches.length
+          ? `No specific gap identified. Verify the candidate’s ownership, recency and outcomes for ${matches[0]}.`
+          : 'Confirm the candidate’s recent responsibilities and supporting examples during screening.',
   };
 }
 
@@ -759,7 +805,7 @@ export function scoreStructuredCandidate(
       : critical.missing.length
         ? `Missing or unclear critical evidence: ${critical.missing.slice(0, 3).join(', ')}.`
         : 'No material functional gap found in the extracted resume evidence.';
-  return {
+  const score: CandidateScore = {
     overall_score: overall,
     must_have_score: functionScore,
     experience_score: functionalExperienceScore + seniorityScore,
@@ -848,4 +894,6 @@ export function scoreStructuredCandidate(
       })),
     ],
   };
+  const narrative = describeJobMatch(score);
+  return { ...score, ...narrative, recommendation: `${matchLevel}. ${narrative.potential_gap}` };
 }

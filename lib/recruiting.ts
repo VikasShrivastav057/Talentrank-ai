@@ -23,6 +23,7 @@ export type CandidateProfile = {
   evidence: string[];
   resume_text?: string;
   analysis_mode?: 'openai' | 'local';
+  analysis_issue?: string;
   career_classification?: CareerClassification;
   resume_parse?: ResumeParseQuality;
 };

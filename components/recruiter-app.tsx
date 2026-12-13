@@ -484,8 +484,11 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
           : null,
       )
       .then((data) => {
-        if (data?.candidates?.[0]) setSelected(data.candidates[0]);
-      });
+        const details = data?.candidates?.[0];
+        if (details)
+          setSelected((current) => current?.id === candidate.id ? details : current);
+      })
+      .catch(() => setNotice('Could not refresh the candidate detail. The saved screening summary is still available.'));
   }
 
   if (authLoading || !user)
@@ -964,7 +967,8 @@ function CandidateTable({
               tabIndex={0}
               onClick={() => onCandidate(candidate)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') onCandidate(candidate);
+                if (event.key === 'Enter' && event.target === event.currentTarget)
+                  onCandidate(candidate);
               }}
               className="clickable-row"
             >
@@ -1087,7 +1091,7 @@ function CandidateTable({
                 >
                   <MessageSquare size={14} />
                   <span>
-                    <b>{candidate.screeningQuestions.length} questions</b>
+                    <b>{candidate.screeningQuestions.length || 'No'} questions</b>
                     <small>With answer guides</small>
                   </span>
                 </button>
@@ -1103,7 +1107,7 @@ function CandidateTable({
                 >
                   <AlertTriangle size={14} />
                   <span>
-                    <b>{candidate.redFlags.length} checks</b>
+                    <b>{candidate.redFlags.length || 'No'} checks</b>
                     <small>Verify in screening</small>
                   </span>
                 </button>
@@ -1111,7 +1115,7 @@ function CandidateTable({
               {showJobScore && (
                 <td>
                   <span className="missing">
-                    {candidate.missing[0] ?? 'None flagged'}
+                    {candidate.missing[0] ?? 'No missing requirement recorded'}
                   </span>
                 </td>
               )}
@@ -1404,6 +1408,7 @@ function UploadView({
       score?: number | null;
       recommendation?: string;
       analysisMode?: string;
+      analysisIssue?: string;
       stage?: string;
       error?: string;
     }>
@@ -1494,7 +1499,8 @@ function UploadView({
       const reused = completed.filter(
         (item) => item.status === 'duplicate',
       ).length;
-      const stored = succeeded + reused;
+      const pendingReview = completed.filter((item) => item.status === 'incomplete_parse').length;
+      const stored = succeeded + reused + pendingReview;
       await onProcessed();
       const verification = await fetch('/api/candidates');
       const verificationData = (await verification.json()) as {
@@ -1511,7 +1517,7 @@ function UploadView({
         savedIds.every((candidateId) => visibleIds.has(candidateId));
       setNotice(
         allVisible
-          ? `${stored} resume${stored === 1 ? '' : 's'} verified in the talent pool${reused ? `, including ${reused} existing candidate${reused === 1 ? '' : 's'}` : ''}.`
+          ? `${stored} resume${stored === 1 ? '' : 's'} verified in the talent pool${reused ? `, including ${reused} existing candidate${reused === 1 ? '' : 's'}` : ''}.${pendingReview ? ` ${pendingReview} still need extraction review.` : ''}`
           : 'Processing completed, but the saved candidate could not be verified. Please retry this file; it will not create a duplicate.',
       );
     } catch {
@@ -1529,6 +1535,7 @@ function UploadView({
   const duplicates = results.filter(
     (item) => item.status === 'duplicate',
   ).length;
+  const incomplete = results.filter((item) => item.status === 'incomplete_parse').length;
   const failed = results.filter((item) => item.status === 'failed').length;
   const progress = files.length
     ? Math.round(
@@ -1626,8 +1633,7 @@ function UploadView({
                     : `${files.length} resume${files.length === 1 ? '' : 's'} ready`}
                 </b>
                 <span>
-                  {processed} processed · {duplicates} duplicates · {failed}{' '}
-                  failed
+                  {processed} processed · {duplicates} duplicates · {incomplete} need review · {failed} failed
                 </span>
               </div>
               <div className="progress-track">
@@ -1646,15 +1652,15 @@ function UploadView({
                       <b>{file.name}</b>
                       <small>
                         {result
-                          ? `${result.stage ?? result.status}${result.score != null ? ` · AI score ${result.score}/100` : ''}${result.analysisMode === 'local' ? ' · local evidence fallback' : ''}`
+                          ? `${result.stage ?? result.status}${result.score != null ? ` · Match score ${result.score}/100` : ''}${result.status === 'processed' && result.analysisMode === 'local' ? ' · checked with local evidence' : ''}`
                           : isCurrent
                             ? 'Uploading, parsing and scoring…'
                             : `${(file.size / 1024).toFixed(0)} KB · waiting`}
-                        {result?.error ? ` · ${result.error}` : ''}
+                        {result?.error || result?.analysisIssue ? ` · ${result.error ?? result.analysisIssue}` : ''}
                       </small>
                     </span>
                     {result ? (
-                      result.status === 'failed' ? (
+                      result.status === 'failed' || result.status === 'incomplete_parse' ? (
                         <AlertTriangle className="failed-icon" size={16} />
                       ) : (
                         <Check className="success-icon" size={16} />
@@ -2951,11 +2957,13 @@ function CandidateDetail({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ candidateId: candidate.id, action: 'reanalyze' }),
     });
-    const payload = (await response.json()) as { error?: string };
+    const payload = (await response.json()) as { error?: string; analysisIssue?: string };
     setReanalyzing(false);
     if (!response.ok)
       return setNotice(payload.error ?? 'Candidate re-analysis failed.');
-    setNotice('Candidate profile and all active-job scores were re-analyzed.');
+    setNotice(payload.analysisIssue
+      ? `Matches refreshed using available resume evidence. ${payload.analysisIssue}`
+      : 'Candidate profile and all active-job matches were refreshed.');
     await onReanalyzed();
   }
   async function saveNote() {
@@ -3274,6 +3282,9 @@ function CandidateDetail({
                 gaps. The answer guides describe evidence to listen for; they
                 are not answers supplied by the candidate.
               </p>
+              {!candidate.screeningQuestions.length && (
+                <p className="muted-copy">Candidate-specific questions are unavailable until the résumé can be read reliably.</p>
+              )}
               <div className="screening-list">
                 {candidate.screeningQuestions.map((item, index) => (
                   <article key={`${item.focus}-${index}`}>
@@ -3299,6 +3310,9 @@ function CandidateDetail({
                 These are evidence gaps or patterns that need validation, not
                 proof of dishonesty and not automatic rejection reasons.
               </p>
+              {!candidate.redFlags.length && (
+                <p className="muted-copy">No specific verification checks were found in the extracted résumé evidence.</p>
+              )}
               <div className="red-flag-list">
                 {candidate.redFlags.map((flag) => (
                   <article key={flag.label}>
