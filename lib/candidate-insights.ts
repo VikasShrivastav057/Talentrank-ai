@@ -8,6 +8,7 @@ type CandidateInsightInput = {
   evidence: string[];
   relevantExperience: number;
   evidenceScore: number;
+  resumeReady?: boolean;
 };
 
 export type RoleAlignment = {
@@ -128,12 +129,37 @@ export function buildCandidateInsights(
   candidate: CandidateInsightInput,
 ) {
   const alignment = evaluateRoleAlignment(jobDescription, candidate);
-  const strongest = candidate.matched.slice(0, 3);
+  if (candidate.resumeReady === false || candidate.resumeText.trim().length < 200)
+    return {
+      alignment,
+      questions: [],
+      redFlags: [{
+        severity: 'verify' as const,
+        label: 'Résumé extraction needs review',
+        detail: 'There is too little reliable extracted text for candidate-specific screening.',
+        verifyWith: 'Compare the extracted text with the original résumé. Reprocess the file if sections are missing.',
+      }],
+    };
+
+  const strongest = [...new Set([...candidate.matched, ...candidate.skills])].slice(0, 3);
   const missing = candidate.missing.slice(0, 2);
+  const resumeExamples = candidate.resumeText
+    .split(/\r?\n|(?<=[.!?])\s+/)
+    .map((line) => line.trim())
+    .filter((line) => line.length >= 40 &&
+      /\b(?:built|designed|developed|implemented|led|owned|tested|validated)\b/i.test(line));
+  const strongEvidence =
+    candidate.evidence.find((item) => item.trim().length >= 40) ?? resumeExamples[0];
+  const passage = strongEvidence?.replace(/\s+/g, ' ').trim();
+  const projectExcerpt = passage && passage.length > 145
+    ? passage.slice(0, 144).replace(/\s+\S*$/, '') + '…'
+    : passage;
   const questions: ScreeningQuestion[] = [
     {
-      focus: 'Role ownership',
-      question: `Walk me through the most complex ${alignment.family === 'testing' ? 'testing assignment' : 'assignment'} you personally owned. What was your responsibility and what changed because of your work?`,
+      focus: projectExcerpt ? 'Project evidence' : 'Role ownership',
+      question: projectExcerpt
+        ? `Your résumé describes “${projectExcerpt}”. What did you personally own, and what was the outcome?`
+        : `Walk me through the most complex ${alignment.family === 'testing' ? 'testing assignment' : 'assignment'} you personally owned. What was your responsibility and what changed because of your work?`,
       answerGuide:
         'A strong answer clearly separates the candidate’s work from the team’s work, explains scope, decisions, tools, risks, and gives a measurable result or concrete outcome.',
     },
@@ -157,14 +183,14 @@ export function buildCandidateInsights(
       answerGuide:
         'Expect a specific project, recent context, exact hands-on actions, artifacts produced, problems encountered, and enough detail for a follow-up technical question.',
     },
-    {
+    ...(jobDescription.trim() ? [{
       focus: 'JD gap',
       question: missing.length
-        ? `The JD requires ${missing.join(' and ')}, but the resume does not show clear evidence. What direct experience do you have with these requirements?`
-        : 'Which part of this JD is least familiar to you, and how would you close that gap before starting?',
+        ? `The job asks for ${missing.join(' and ')}, but the résumé does not show clear evidence. What direct experience do you have with these requirements?`
+        : 'Which requirement in this job would need the most ramp-up, and how would you approach it?',
       answerGuide:
-        'Accept a specific, evidence-backed example or an honest gap with a realistic learning plan. Vague familiarity without direct actions should not count as demonstrated experience.',
-    },
+        'Look for a specific, evidence-backed example or a clear gap with a realistic learning plan.',
+    }] : []),
     {
       focus: 'Depth and recency',
       question: `For ${strongest[0] ?? 'your primary skill'}, when did you last use it hands-on, how often did you use it, and what was the scale of the work?`,
@@ -198,11 +224,12 @@ export function buildCandidateInsights(
 
   const redFlags: ResumeRedFlag[] = [];
   const totalClaims = new Set([...candidate.skills, ...candidate.matched]).size;
-  if (totalClaims >= 14 && candidate.evidence.length < 5)
+  const evidenceCountForReview = candidate.evidence.length || resumeExamples.length;
+  if (totalClaims >= 14 && evidenceCountForReview < 5)
     redFlags.push({
       severity: 'verify',
       label: 'Broad keyword list, limited proof',
-      detail: `${totalClaims} skills are listed but only ${candidate.evidence.length} responsibility-level evidence items were extracted. Ask for recent hands-on examples.`,
+      detail: `${totalClaims} skills are listed but only ${evidenceCountForReview} responsibility-level evidence items were extracted. Ask for recent hands-on examples.`,
       verifyWith: 'Select three claimed skills at random and ask for the last project, exact task, artifact produced, and a technical follow-up for each.',
     });
   if (candidate.matched.length >= 5 && candidate.evidenceScore < 6)
@@ -248,20 +275,12 @@ export function buildCandidateInsights(
       detail: 'The stated experience level is senior, but the extracted resume has limited clear employment date ranges.',
       verifyWith: 'Confirm month-and-year dates for each recent role, overlapping engagements, employment type, and any unexplained gaps.',
     });
-  if (/\bexpert\b|\bmaster(?:y)?\b|\bextensive experience\b/gi.test(candidate.resumeText) && candidate.evidenceScore < 7)
+  if (/\bexpert\b|\bmaster(?:y)?\b|\bextensive experience\b/gi.test(candidate.resumeText) && (jobDescription.trim() ? candidate.evidenceScore < 7 : evidenceCountForReview < 2))
     redFlags.push({
       severity: 'verify',
       label: 'Strong proficiency language needs proof',
       detail: 'The resume uses high-confidence proficiency language without equally strong extracted delivery evidence.',
       verifyWith: 'Use a scenario question with constraints and trade-offs, then ask for a real project where the same judgment was applied.',
-    });
-  if (!redFlags.length)
-    redFlags.push({
-      severity: 'watch',
-      label: 'No major structural flag detected',
-      detail:
-        'Still verify the candidate’s personal ownership, recency, and depth during screening; resume analysis is not identity or background verification.',
-      verifyWith: 'Confirm the latest role, strongest achievement, employment dates, and two core skill claims with project-level follow-up questions.',
     });
 
   return { alignment, questions: questions.slice(0, 8), redFlags: redFlags.slice(0, 6) };

@@ -1,7 +1,7 @@
 import type { StructuredJobAnalysis } from './job-intelligence';
 import type { CandidateProfile, CandidateScore } from './recruiting';
 
-export const RECRUITER_NOTES_VERSION = 'evidence-notes-v1';
+export const RECRUITER_NOTES_VERSION = 'evidence-notes-v2';
 
 export type RecruiterNoteRequirement = {
   requirement: string;

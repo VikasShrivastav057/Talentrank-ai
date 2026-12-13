@@ -1,6 +1,7 @@
 import type { CareerClassification } from './career-classifier';
 import {
   analyzeJobStructure,
+  describeJobMatch,
   JOB_ANALYSIS_VERSION,
   MATCHING_VERSION,
   scoreStructuredCandidate,
@@ -362,26 +363,29 @@ export async function backfillRecruiterNotesForJob(
       ? storedAnalysis
       : analyzeJobStructure(job.jd_text, job.title);
   const rows = await DB.prepare(
-    `SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version, scores.* FROM candidate_job_scores scores JOIN candidates ON candidates.id = scores.candidate_id ${currentResumeJoin} WHERE scores.job_id = ? AND candidates.organization_id = ? AND scores.status = 'completed' AND (scores.notes_version IS NULL OR scores.notes_version <> ? OR scores.notes_status <> 'completed')`,
+    `SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version, scores.* FROM candidate_job_scores scores JOIN candidates ON candidates.id = scores.candidate_id ${currentResumeJoin} WHERE scores.job_id = ? AND candidates.organization_id = ? AND scores.status = 'completed' AND (scores.notes_version IS NULL OR scores.notes_version <> ? OR COALESCE(scores.notes_status, '') <> 'completed')`,
   )
     .bind(jobId, organizationId, RECRUITER_NOTES_VERSION)
     .all<CandidateRow & Record<string, unknown>>();
   let completed = 0;
   for (const row of rows.results) {
-    const notes = buildRecruiterNotes(
-      rowToProfile(row),
-      analysis,
-      storedScore(row),
-    );
+    const profile = rowToProfile(row);
+    const score = storedScore(row);
+    const narrative = describeJobMatch(score);
+    const notes = buildRecruiterNotes(profile, analysis, { ...score, ...narrative });
     await DB.prepare(
-      "UPDATE candidate_job_scores SET ai_recruiter_notes_json = ?, notes_version = ?, notes_status = 'completed', notes_updated_at = ? WHERE candidate_id = ? AND job_id = ?",
+      "UPDATE candidate_job_scores SET ai_recruiter_notes_json = ?, notes_version = ?, notes_status = 'completed', notes_updated_at = ?, explanation = ?, potential_gap = ?, recommendation = ? WHERE candidate_id = ? AND job_id = ? AND scored_at = ?",
     )
       .bind(
         JSON.stringify(notes),
         RECRUITER_NOTES_VERSION,
         Date.now(),
+        narrative.explanation,
+        narrative.potential_gap,
+        `${score.match_level ?? 'Match'}. ${narrative.potential_gap}`,
         text(row.candidate_id),
         jobId,
+        number(row.scored_at),
       )
       .run();
     completed += 1;

@@ -484,8 +484,11 @@ export function RecruiterApp({ initialView }: { initialView: View }) {
           : null,
       )
       .then((data) => {
-        if (data?.candidates?.[0]) setSelected(data.candidates[0]);
-      });
+        const details = data?.candidates?.[0];
+        if (details)
+          setSelected((current) => current?.id === candidate.id ? details : current);
+      })
+      .catch(() => setNotice('Could not refresh the candidate detail. The saved screening summary is still available.'));
   }
 
   if (authLoading || !user)
@@ -964,7 +967,8 @@ function CandidateTable({
               tabIndex={0}
               onClick={() => onCandidate(candidate)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') onCandidate(candidate);
+                if (event.key === 'Enter' && event.target === event.currentTarget)
+                  onCandidate(candidate);
               }}
               className="clickable-row"
             >
@@ -1087,7 +1091,7 @@ function CandidateTable({
                 >
                   <MessageSquare size={14} />
                   <span>
-                    <b>{candidate.screeningQuestions.length} questions</b>
+                    <b>{candidate.screeningQuestions.length || 'No'} questions</b>
                     <small>With answer guides</small>
                   </span>
                 </button>
@@ -1103,7 +1107,7 @@ function CandidateTable({
                 >
                   <AlertTriangle size={14} />
                   <span>
-                    <b>{candidate.redFlags.length} checks</b>
+                    <b>{candidate.redFlags.length || 'No'} checks</b>
                     <small>Verify in screening</small>
                   </span>
                 </button>
@@ -1111,7 +1115,7 @@ function CandidateTable({
               {showJobScore && (
                 <td>
                   <span className="missing">
-                    {candidate.missing[0] ?? 'None flagged'}
+                    {candidate.missing[0] ?? 'No missing requirement recorded'}
                   </span>
                 </td>
               )}
@@ -3278,6 +3282,9 @@ function CandidateDetail({
                 gaps. The answer guides describe evidence to listen for; they
                 are not answers supplied by the candidate.
               </p>
+              {!candidate.screeningQuestions.length && (
+                <p className="muted-copy">Candidate-specific questions are unavailable until the résumé can be read reliably.</p>
+              )}
               <div className="screening-list">
                 {candidate.screeningQuestions.map((item, index) => (
                   <article key={`${item.focus}-${index}`}>
@@ -3303,6 +3310,9 @@ function CandidateDetail({
                 These are evidence gaps or patterns that need validation, not
                 proof of dishonesty and not automatic rejection reasons.
               </p>
+              {!candidate.redFlags.length && (
+                <p className="muted-copy">No specific verification checks were found in the extracted résumé evidence.</p>
+              )}
               <div className="red-flag-list">
                 {candidate.redFlags.map((flag) => (
                   <article key={flag.label}>

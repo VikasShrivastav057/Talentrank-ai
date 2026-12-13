@@ -44,15 +44,6 @@ export async function GET(request: Request) {
     const parameters = new URL(request.url).searchParams;
     const jobId = parameters.get('jobId');
     const candidateId = parameters.get('id');
-    if (jobId)
-      await backfillRecruiterNotesForJob(DB, user.organization_id, jobId);
-    if (!candidateId)
-      return listCandidates(DB, user.organization_id, parameters);
-    const rows = await DB.prepare(
-      'SELECT * FROM candidates WHERE organization_id = ? AND id = ? LIMIT 1',
-    )
-      .bind(user.organization_id, candidateId)
-      .all<Record<string, unknown>>();
     const selectedJob = jobId
       ? await DB.prepare(
           'SELECT id, title, jd_text FROM jobs WHERE id = ? AND organization_id = ? LIMIT 1',
@@ -60,6 +51,17 @@ export async function GET(request: Request) {
           .bind(jobId, user.organization_id)
           .first<{ id: string; title: string; jd_text: string }>()
       : null;
+    if (jobId && !selectedJob)
+      return NextResponse.json({ ok: false, error: 'Job not found.' }, { status: 404 });
+    if (selectedJob)
+      await backfillRecruiterNotesForJob(DB, user.organization_id, selectedJob.id);
+    if (!candidateId)
+      return listCandidates(DB, user.organization_id, parameters, selectedJob?.jd_text ?? '');
+    const rows = await DB.prepare(
+      'SELECT * FROM candidates WHERE organization_id = ? AND id = ? LIMIT 1',
+    )
+      .bind(user.organization_id, candidateId)
+      .all<Record<string, unknown>>();
     const selectedJobClassification = selectedJob
       ? classifyJob(selectedJob.jd_text, selectedJob.title)
       : null;
@@ -140,10 +142,11 @@ export async function GET(request: Request) {
         const strengths = safeJson<string[]>(score?.strengths_json, []);
         const evidence = safeJson<string[]>(score?.resume_evidence_json, []);
         const insights = buildCandidateInsights(
-          selectedJob?.jd_text ?? `${title} role`,
+          selectedJob?.jd_text ?? '',
           {
             title,
             resumeText: textValue(latestResume?.resume_text),
+            resumeReady: !['INCOMPLETE', 'FAILED'].includes(textValue(latestResume?.completeness_status)),
             skills,
             matched,
             missing,
@@ -323,6 +326,7 @@ async function listCandidates(
   DB: ReturnType<typeof getBindings>['DB'],
   organizationId: string,
   parameters: URLSearchParams,
+  jobDescription: string,
 ) {
   const page = Math.max(1, Number(parameters.get('page') ?? 1));
   const limit = Math.max(
@@ -388,7 +392,7 @@ async function listCandidates(
   const where = conditions.join(' AND ');
   const [rows, count] = await Promise.all([
     DB.prepare(
-      `SELECT candidates.id, candidates.full_name, candidates.current_title, candidates.current_company, candidates.location, candidates.email, candidates.phone, candidates.total_experience, candidates.relevant_experience, candidates.skills_json, candidates.primary_role, candidates.primary_domain, candidates.related_roles_json, candidates.domain_strengths_json, candidates.architecture_level, candidates.architecture_ownership_level, candidates.primary_role_confidence, candidates.developer_strength, candidates.architect_strength, candidates.seniority, candidates.leadership_level, candidates.specialization_json, candidates.classification_reason_json, candidates.classification_data_json, candidates.professional_function, candidates.secondary_professional_functions_json, candidates.function_confidence, candidates.functional_experience_years, candidates.status, candidates.source, candidates.updated_at, scores.overall_score, scores.domain_match_score, scores.match_level, scores.detailed_breakdown_json, scores.professional_function_match, scores.candidate_category, scores.explanation, scores.potential_gap, scores.ai_recruiter_notes_json, scores.notes_status, scores.notes_updated_at FROM candidates ${join} WHERE ${where} ORDER BY ${jobId ? "CASE scores.candidate_category WHEN 'EXCELLENT' THEN 1 WHEN 'STRONG' THEN 2 WHEN 'GOOD' THEN 3 WHEN 'POTENTIAL' THEN 4 WHEN 'ADJACENT' THEN 5 ELSE 6 END, scores.overall_score DESC," : ''} candidates.updated_at DESC LIMIT ? OFFSET ?`,
+      `SELECT candidates.id, candidates.full_name, candidates.current_title, candidates.current_company, candidates.location, candidates.email, candidates.phone, candidates.total_experience, candidates.relevant_experience, candidates.skills_json, candidates.primary_role, candidates.primary_domain, candidates.related_roles_json, candidates.domain_strengths_json, candidates.architecture_level, candidates.architecture_ownership_level, candidates.primary_role_confidence, candidates.developer_strength, candidates.architect_strength, candidates.seniority, candidates.leadership_level, candidates.specialization_json, candidates.classification_reason_json, candidates.classification_data_json, candidates.professional_function, candidates.secondary_professional_functions_json, candidates.function_confidence, candidates.functional_experience_years, candidates.status, candidates.source, candidates.updated_at, scores.overall_score, scores.domain_match_score, scores.match_level, scores.detailed_breakdown_json, scores.professional_function_match, scores.candidate_category, scores.explanation, scores.potential_gap, scores.ai_recruiter_notes_json, scores.notes_status, scores.notes_updated_at, scores.matched_skills_json, scores.missing_skills_json, scores.strengths_json, scores.gaps_json, scores.resume_evidence_json, scores.evidence_score, candidate_resumes.resume_text, candidate_resumes.completeness_status FROM candidates ${join} ${currentResumeJoin} WHERE ${where} ORDER BY ${jobId ? "CASE scores.candidate_category WHEN 'EXCELLENT' THEN 1 WHEN 'STRONG' THEN 2 WHEN 'GOOD' THEN 3 WHEN 'POTENTIAL' THEN 4 WHEN 'ADJACENT' THEN 5 ELSE 6 END, scores.overall_score DESC," : ''} candidates.updated_at DESC LIMIT ? OFFSET ?`,
     )
       .bind(...bindings, limit, offset)
       .all<Record<string, unknown>>(),
@@ -400,6 +404,24 @@ async function listCandidates(
   ]);
   const candidates = rows.results.map((row) => {
     const name = textValue(row.full_name, 'Candidate');
+    const title = textValue(row.current_title, 'Candidate');
+    const skills = safeJson<string[]>(row.skills_json, []);
+    const matched = safeJson<string[]>(row.matched_skills_json, []);
+    const missing = safeJson<string[]>(row.missing_skills_json, []);
+    const strengths = safeJson<string[]>(row.strengths_json, []);
+    const evidence = safeJson<string[]>(row.resume_evidence_json, []);
+    const insights = buildCandidateInsights(jobDescription, {
+      title,
+      resumeText: textValue(row.resume_text),
+      resumeReady: !['INCOMPLETE', 'FAILED'].includes(textValue(row.completeness_status)),
+      skills,
+      matched,
+      missing,
+      strengths,
+      evidence,
+      relevantExperience: Number(row.relevant_experience ?? 0),
+      evidenceScore: Number(row.evidence_score ?? 0),
+    });
     const classificationData = safeJson<Partial<CareerClassification>>(
       row.classification_data_json,
       {},
@@ -417,7 +439,7 @@ async function listCandidates(
         .join('')
         .slice(0, 2)
         .toUpperCase(),
-      title: textValue(row.current_title, 'Candidate'),
+      title,
       company: textValue(row.current_company),
       location: textValue(row.location, 'Location not listed'),
       email: textValue(row.email),
@@ -477,23 +499,23 @@ async function listCandidates(
       specializations: safeJson(row.specialization_json, []),
       source: row.source,
       updatedAt: Number(row.updated_at ?? 0),
-      skills: safeJson(row.skills_json, []).slice(0, 12),
+      skills: skills.slice(0, 12),
       tools: [],
       certifications: [],
       domains: [],
       education: [],
       projects: [],
       previousCompanies: [],
-      matched: [],
-      missing: [],
-      strengths: [],
-      gaps: [],
-      evidence: [],
+      matched,
+      missing,
+      strengths,
+      gaps: safeJson(row.gaps_json, []),
+      evidence,
       requirementResults: [],
       resumes: [],
       applications: [],
-      screeningQuestions: [],
-      redFlags: [],
+      screeningQuestions: insights.questions,
+      redFlags: insights.redFlags,
       summary: '',
       recommendation: jobId
         ? 'Open the candidate for the stored job-specific analysis.'
