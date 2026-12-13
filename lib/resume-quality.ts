@@ -1,4 +1,4 @@
-export const RESUME_PARSER_VERSION = 'resume-full-text-v2';
+export const RESUME_PARSER_VERSION = 'resume-full-text-v3';
 
 export type ResumeCompletenessStatus =
   | 'COMPLETE'
@@ -34,20 +34,26 @@ export function assessResumeCompleteness(
   const sectionSignals = sectionPatterns
     .filter(([, pattern]) => pattern.test(text))
     .map(([name]) => name);
+  const employmentTimeline = /\b(?:19|20)\d{2}\s*(?:[-–—]|to)\s*(?:(?:[A-Za-z]{3,9}\.?\s+)?(?:19|20)\d{2}|present|current|till date)\b/gi;
+  const datedRoles = (text.match(employmentTimeline) ?? []).length;
   const employmentSignals = Math.min(
     20,
-    (text.match(/\b(?:19|20)\d{2}\s*(?:[-–—]|to)\s*(?:(?:19|20)\d{2}|present|current|till date)\b/gi) ?? []).length +
+    datedRoles +
       (text.match(/\b(?:client|employer|company|organization)\s*:/gi) ?? []).length +
       (text.match(/\b(?:responsibilities|professional experience|work experience|career history)\b/gi) ?? []).length,
   );
   const concerns: string[] = [];
-  if (extractedCharacters < 800)
+  const sparsePages =
+    pageCount !== null && pageCount > 1 && extractedCharacters / pageCount < 250;
+  const hasCareerEvidence =
+    datedRoles > 0 || (sectionSignals.includes('experience') && employmentSignals >= 2);
+  if (extractedCharacters < 320)
     concerns.push('Very little readable resume text was extracted.');
   if (employmentSignals === 0)
     concerns.push('No reliable employment-history structure was detected.');
   if (sectionSignals.length < 2)
     concerns.push('Too few resume sections were detected.');
-  if (pageCount && pageCount > 1 && extractedCharacters / pageCount < 250)
+  if (sparsePages)
     concerns.push('Extracted text is unusually short for the document page count.');
 
   let score = 0;
@@ -61,6 +67,7 @@ export function assessResumeCompleteness(
   let status: ResumeCompletenessStatus = 'INCOMPLETE';
   if (extractedCharacters < 80) status = 'FAILED';
   else if (
+    !sparsePages &&
     score >= 78 &&
     extractedCharacters >= 4000 &&
     employmentSignals >= 2 &&
@@ -68,9 +75,9 @@ export function assessResumeCompleteness(
   )
     status = 'COMPLETE';
   else if (
-    score >= 55 &&
-    extractedCharacters >= 1500 &&
-    (employmentSignals >= 1 || sectionSignals.includes('experience'))
+    !sparsePages &&
+    ((score >= 55 && extractedCharacters >= 1500 && employmentSignals >= 1) ||
+      (extractedCharacters >= 320 && hasCareerEvidence && sectionSignals.length >= 2))
   )
     status = 'LIKELY_COMPLETE';
 
@@ -84,4 +91,8 @@ export function assessResumeCompleteness(
     concerns,
     parserVersion: RESUME_PARSER_VERSION,
   };
+}
+
+export function isResumeReady(parse: ResumeParseQuality | undefined): boolean {
+  return parse?.status === 'COMPLETE' || parse?.status === 'LIKELY_COMPLETE';
 }

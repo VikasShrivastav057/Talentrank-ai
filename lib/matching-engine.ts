@@ -14,6 +14,13 @@ import {
 } from './recruiter-notes';
 import { createId, getBindings } from './server';
 
+export const currentResumeJoin = `LEFT JOIN candidate_resumes ON candidate_resumes.id = (
+  SELECT stored.id FROM candidate_resumes AS stored
+  WHERE stored.candidate_id = candidates.id AND stored.is_current = 1
+  ORDER BY stored.uploaded_at DESC, stored.id DESC
+  LIMIT 1
+)`;
+
 type Database = ReturnType<typeof getBindings>['DB'];
 
 type CandidateRow = Record<string, unknown> & {
@@ -216,7 +223,7 @@ export async function matchJobAgainstTalentPool(
   if (!job) throw new Error('Job not found.');
   const analysis = await analyzeAndPersistJob(DB, job);
   const rows = await DB.prepare(
-    'SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version FROM candidates LEFT JOIN candidate_resumes ON candidate_resumes.candidate_id = candidates.id AND candidate_resumes.is_current = 1 WHERE candidates.organization_id = ?',
+    `SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version FROM candidates ${currentResumeJoin} WHERE candidates.organization_id = ?`,
   )
     .bind(organizationId)
     .all<CandidateRow>();
@@ -261,7 +268,7 @@ export async function matchCandidateAgainstActiveJobs(
   candidateId: string,
 ) {
   const candidate = await DB.prepare(
-    'SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version FROM candidates LEFT JOIN candidate_resumes ON candidate_resumes.candidate_id = candidates.id AND candidate_resumes.is_current = 1 WHERE candidates.id = ? AND candidates.organization_id = ? LIMIT 1',
+    `SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version FROM candidates ${currentResumeJoin} WHERE candidates.id = ? AND candidates.organization_id = ? LIMIT 1`,
   )
     .bind(candidateId, organizationId)
     .first<CandidateRow>();
@@ -355,7 +362,7 @@ export async function backfillRecruiterNotesForJob(
       ? storedAnalysis
       : analyzeJobStructure(job.jd_text, job.title);
   const rows = await DB.prepare(
-    "SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version, scores.* FROM candidate_job_scores scores JOIN candidates ON candidates.id = scores.candidate_id LEFT JOIN candidate_resumes ON candidate_resumes.candidate_id = candidates.id AND candidate_resumes.is_current = 1 WHERE scores.job_id = ? AND candidates.organization_id = ? AND scores.status = 'completed' AND (scores.notes_version IS NULL OR scores.notes_version <> ? OR scores.notes_status <> 'completed')",
+    `SELECT candidates.*, candidate_resumes.resume_text, candidate_resumes.completeness_status, candidate_resumes.completeness_score, candidate_resumes.extracted_char_count, candidate_resumes.page_count, candidate_resumes.parser_version, scores.* FROM candidate_job_scores scores JOIN candidates ON candidates.id = scores.candidate_id ${currentResumeJoin} WHERE scores.job_id = ? AND candidates.organization_id = ? AND scores.status = 'completed' AND (scores.notes_version IS NULL OR scores.notes_version <> ? OR scores.notes_status <> 'completed')`,
   )
     .bind(jobId, organizationId, RECRUITER_NOTES_VERSION)
     .all<CandidateRow & Record<string, unknown>>();

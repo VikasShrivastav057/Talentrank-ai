@@ -1404,6 +1404,7 @@ function UploadView({
       score?: number | null;
       recommendation?: string;
       analysisMode?: string;
+      analysisIssue?: string;
       stage?: string;
       error?: string;
     }>
@@ -1494,7 +1495,8 @@ function UploadView({
       const reused = completed.filter(
         (item) => item.status === 'duplicate',
       ).length;
-      const stored = succeeded + reused;
+      const pendingReview = completed.filter((item) => item.status === 'incomplete_parse').length;
+      const stored = succeeded + reused + pendingReview;
       await onProcessed();
       const verification = await fetch('/api/candidates');
       const verificationData = (await verification.json()) as {
@@ -1511,7 +1513,7 @@ function UploadView({
         savedIds.every((candidateId) => visibleIds.has(candidateId));
       setNotice(
         allVisible
-          ? `${stored} resume${stored === 1 ? '' : 's'} verified in the talent pool${reused ? `, including ${reused} existing candidate${reused === 1 ? '' : 's'}` : ''}.`
+          ? `${stored} resume${stored === 1 ? '' : 's'} verified in the talent pool${reused ? `, including ${reused} existing candidate${reused === 1 ? '' : 's'}` : ''}.${pendingReview ? ` ${pendingReview} still need extraction review.` : ''}`
           : 'Processing completed, but the saved candidate could not be verified. Please retry this file; it will not create a duplicate.',
       );
     } catch {
@@ -1529,6 +1531,7 @@ function UploadView({
   const duplicates = results.filter(
     (item) => item.status === 'duplicate',
   ).length;
+  const incomplete = results.filter((item) => item.status === 'incomplete_parse').length;
   const failed = results.filter((item) => item.status === 'failed').length;
   const progress = files.length
     ? Math.round(
@@ -1626,8 +1629,7 @@ function UploadView({
                     : `${files.length} resume${files.length === 1 ? '' : 's'} ready`}
                 </b>
                 <span>
-                  {processed} processed · {duplicates} duplicates · {failed}{' '}
-                  failed
+                  {processed} processed · {duplicates} duplicates · {incomplete} need review · {failed} failed
                 </span>
               </div>
               <div className="progress-track">
@@ -1646,15 +1648,15 @@ function UploadView({
                       <b>{file.name}</b>
                       <small>
                         {result
-                          ? `${result.stage ?? result.status}${result.score != null ? ` · AI score ${result.score}/100` : ''}${result.analysisMode === 'local' ? ' · local evidence fallback' : ''}`
+                          ? `${result.stage ?? result.status}${result.score != null ? ` · Match score ${result.score}/100` : ''}${result.status === 'processed' && result.analysisMode === 'local' ? ' · checked with local evidence' : ''}`
                           : isCurrent
                             ? 'Uploading, parsing and scoring…'
                             : `${(file.size / 1024).toFixed(0)} KB · waiting`}
-                        {result?.error ? ` · ${result.error}` : ''}
+                        {result?.error || result?.analysisIssue ? ` · ${result.error ?? result.analysisIssue}` : ''}
                       </small>
                     </span>
                     {result ? (
-                      result.status === 'failed' ? (
+                      result.status === 'failed' || result.status === 'incomplete_parse' ? (
                         <AlertTriangle className="failed-icon" size={16} />
                       ) : (
                         <Check className="success-icon" size={16} />
@@ -2951,11 +2953,13 @@ function CandidateDetail({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ candidateId: candidate.id, action: 'reanalyze' }),
     });
-    const payload = (await response.json()) as { error?: string };
+    const payload = (await response.json()) as { error?: string; analysisIssue?: string };
     setReanalyzing(false);
     if (!response.ok)
       return setNotice(payload.error ?? 'Candidate re-analysis failed.');
-    setNotice('Candidate profile and all active-job scores were re-analyzed.');
+    setNotice(payload.analysisIssue
+      ? `Matches refreshed using available resume evidence. ${payload.analysisIssue}`
+      : 'Candidate profile and all active-job matches were refreshed.');
     await onReanalyzed();
   }
   async function saveNote() {
